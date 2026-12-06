@@ -61,7 +61,9 @@ const RECORDED = {
     },
     spaceship: {
         url: 'https://spaceship.dev/api/v1/domains',
-        body: { items: [{ domain: 'openvibe.network' }, { domain: 'openvibe.email' }], totalCount: 2 },
+        // the real API refuses a list without take and skip (422; 12-05 the admin's test failed on it): so does the fake
+        requires: ['take', 'skip'],
+        body: { items: [{ domain: 'openvibe.network' }, { domain: 'openvibe.email' }], total: 2 },
     },
 };
 
@@ -82,6 +84,11 @@ function recordedFetch(calls) {
         for (const [id, rec] of Object.entries(RECORDED)) {
             if (!href.startsWith(rec.url)) continue;
             calls.push({ id, url: href, method: options.method || 'GET' });
+            const q = new URL(href).searchParams;
+            if (rec.requires && rec.requires.some((k) => !q.has(k))) {
+                const body = { detail: 'The request is invalid.', data: rec.requires.filter((k) => !q.has(k)).map((k) => ({ field: k, details: `The ${k} field is required.` })) };
+                return { ok: false, status: 422, headers: { get: () => 'application/json' }, async text() { return JSON.stringify(body); }, async json() { return body; } };
+            }
             const text = typeof rec.body === 'string' ? rec.body : JSON.stringify(rec.body);
             return {
                 ok: true, status: 200,

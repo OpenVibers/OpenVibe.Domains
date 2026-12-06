@@ -173,18 +173,27 @@ async function listDynadot(creds, { fetchImpl }) {
     return names;
 }
 
-/** Spaceship: the domains of the account. */
+/** Spaceship: the domains of the account, 100 a page (take and skip are required: without them Spaceship answers 422,
+ * "The take field is required", which read as a key problem in the admin's test, 12-05). */
 async function listSpaceship(creds, { fetchImpl }) {
-    const res = await get(fetchImpl, 'https://spaceship.dev/api/v1/domains', {
-        headers: { 'x-api-key': String(creds.apiKey || ''), 'x-api-secret': String(creds.apiSecret || ''), accept: 'application/json' },
-    });
-    const body = await res.json().catch(() => null);
-    if (!res.ok) {
-        const why = body && (body.message || body.error || (body.errors && body.errors[0] && body.errors[0].message));
-        throw new RegistrarError(String(why || `Spaceship answered ${res.status}.`).slice(0, 200));
+    const names = [];
+    for (let skip = 0, page = 0; page < 50; page += 1) {
+        const res = await get(fetchImpl, `https://spaceship.dev/api/v1/domains?take=100&skip=${skip}`, {
+            headers: { 'x-api-key': String(creds.apiKey || ''), 'x-api-secret': String(creds.apiSecret || ''), accept: 'application/json' },
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+            const detail = body && Array.isArray(body.data) && body.data.length ? body.data.map((d) => d && d.details).filter(Boolean).join(' ') : '';
+            const why = body && (detail || body.detail || body.message || body.error || (body.errors && body.errors[0] && body.errors[0].message));
+            throw new RegistrarError(String(why || `Spaceship answered ${res.status}.`).slice(0, 200));
+        }
+        const got = namesFromJson(body);
+        if (!got) throw new RegistrarError('Spaceship answered in a shape we cannot read.');
+        names.push(...got);
+        const total = body && Number(body.total != null ? body.total : body.totalCount);
+        skip += got.length;
+        if (got.length < 100 || (Number.isFinite(total) && skip >= total)) break;
     }
-    const names = namesFromJson(body);
-    if (!names) throw new RegistrarError('Spaceship answered in a shape we cannot read.');
     return names;
 }
 
