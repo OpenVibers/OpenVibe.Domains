@@ -225,7 +225,9 @@ function stubs() {
             assert.match(r.headers.get('content-type') || '', /^text\/plain/);
             assert.ok(r.text.includes('Allow: /'));
             assert.ok(r.text.includes('Sitemap: https://openvibe.domains/sitemap.xml'));
-            assert.ok(!r.text.includes('Disallow: /'), 'nothing should be disallowed');
+            // Every page is open to every crawler; only sign-in may be kept out (openvibe-shared 4.368.0): nothing there to read.
+            const kept = [...r.text.matchAll(/^Disallow:\s*(.*)$/gm)].map((m) => m[1].trim());
+            assert.deepStrictEqual(kept.filter((path) => !['/auth/', '/oauth/'].includes(path)), [], 'nothing but sign-in should be disallowed');
         });
 
         await check('sitemap.xml lists the home page and every ending, lastmod from the release', async () => {
