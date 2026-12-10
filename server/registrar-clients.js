@@ -161,27 +161,54 @@ function dynadotWhy(text) {
     return x ? x[1].trim().slice(0, 160) : '';
 }
 
-/** Dynadot: the domains of the account, from the REST API the secret signs. */
+/** Dynadot: the domains of the account, from the REST API the secret signs, 100 a page. */
 async function listDynadot(creds, { fetchImpl }) {
-    const path = '/restful/v2/domains/list';
-    // The secret signs the request: base64 HMAC-SHA256 over "<apiKey>\n<pathAndQuery>\n<X-Request-ID>\n<body>", an absent
-    // request id or body being the empty string (Dynadot's API document). Until 12-09 the empty request id was signed as
-    // the two characters "" and every call answered 400 (Codex tested both saved rows on Network Setup).
-    const signature = crypto.createHmac('sha256', String(creds.apiSecret || ''))
-        .update(`${creds.apiKey}\n${path}\n\n`, 'utf8').digest('base64');
-    const res = await get(fetchImpl, `https://api.dynadot.com${path}`, {
-        headers: { authorization: `Bearer ${creds.apiKey}`, 'x-signature': signature, accept: 'application/xml' },
-    });
-    const text = await res.text();
-    // Dynadot's own words when it refuses (a signature, an IP not on the key's list), so the admin's test says why.
-    if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`);
-    if (/<status>error<\/status>/i.test(text)) {
-        const why = errorFromXml(text) || 'Dynadot refused the request.';
-        throw new RegistrarError(why.slice(0, 200));
+    const names = [];
+    for (let page = 1; page <= 50; page += 1) {
+        // 12-09 (Codex on the saved rows): /restful/v2/domains/list answers 400 "The list must be fully qualified";
+        // the account's domains are GET /restful/v2/domains?page=&page_size= (signed over the path and its query).
+        const path = `/restful/v2/domains?page=${page}&page_size=100`;
+        // The secret signs the request: base64 HMAC-SHA256 over "<apiKey>\n<pathAndQuery>\n<X-Request-ID>\n<body>", an
+        // absent request id or body being the empty string (Dynadot's API document; until 12-09 the empty request id
+        // was signed as the two characters "" and every call answered 400).
+        const signature = crypto.createHmac('sha256', String(creds.apiSecret || ''))
+            .update(`${creds.apiKey}\n${path}\n\n`, 'utf8').digest('base64');
+        const res = await get(fetchImpl, `https://api.dynadot.com${path}`, {
+            headers: { authorization: `Bearer ${creds.apiKey}`, 'x-signature': signature, accept: 'application/json' },
+        });
+        const text = await res.text();
+        // Dynadot's own words when it refuses (a signature, an IP not on the key's list), so the admin's test says why.
+        if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`);
+        let body;
+        try { body = JSON.parse(text); } catch { throw new RegistrarError('Dynadot answered in a shape we cannot read.'); }
+        if (body && body.code != null && Number(body.code) >= 400) throw new RegistrarError(`Dynadot refused: ${dynadotWhy(text) || body.code}`);
+        const got = dynadotNames(body);
+        if (got === null) throw new RegistrarError('Dynadot answered in a shape we cannot read.');
+        names.push(...got);
+        if (got.length < 100) break;
     }
-    const names = namesFromXml(text);
-    if (!names) throw new RegistrarError('Dynadot answered in a shape we cannot read.');
     return names;
+}
+
+/**
+ * The names in Dynadot's JSON answer: the first list of domains under the answer or its data (domainInfo, domain_list,
+ * domains, list …), each a name string or an object with domainName / domain_name / name / domain. An answer with no
+ * list (an account with no domains) is an empty list; a body that is not an object is null.
+ */
+function dynadotNames(body) {
+    if (!body || typeof body !== 'object') return null;
+    const nameOf = (d) => (typeof d === 'string' ? d : d && typeof d === 'object' ? (d.domainName || d.domain_name || d.name || (typeof d.domain === 'string' ? d.domain : '') || '') : '');
+    const seen = new Set();
+    const lists = [];
+    const walk = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 3 || seen.has(o)) return;
+        seen.add(o);
+        if (Array.isArray(o)) { if (o.some((x) => nameOf(x))) lists.push(o); return; }
+        for (const v of Object.values(o)) walk(v, depth + 1);
+    };
+    walk(body, 0);
+    const list = lists[0] || [];
+    return list.map((d) => String(nameOf(d)).trim().toLowerCase()).filter(Boolean);
 }
 
 /** Spaceship: the domains of the account, 100 a page (take and skip are required: without them Spaceship answers 422,
