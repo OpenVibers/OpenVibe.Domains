@@ -85,6 +85,17 @@ function recordedFetch(calls) {
             if (!href.startsWith(rec.url)) continue;
             calls.push({ id, url: href, method: options.method || 'GET' });
             const q = new URL(href).searchParams;
+            // Dynadot checks the signature as its API document says (12-09: an empty request id was signed as "" and the
+            // real API answered 400 while this fake took anything).
+            if (id === 'dynadot') {
+                const h = options.headers || {};
+                const pathQ = new URL(href).pathname + new URL(href).search;
+                const want = require('crypto').createHmac('sha256', CREDS.dynadot.apiSecret).update(`${CREDS.dynadot.apiKey}\n${pathQ}\n${h['x-request-id'] || ''}\n`, 'utf8').digest('base64');
+                if (h['x-signature'] !== want) {
+                    const body = '{"code":400,"message":"Invalid signature"}';
+                    return { ok: false, status: 400, headers: { get: () => 'application/json' }, async text() { return body; }, async json() { return JSON.parse(body); } };
+                }
+            }
             if (rec.requires && rec.requires.some((k) => !q.has(k))) {
                 const body = { detail: 'The request is invalid.', data: rec.requires.filter((k) => !q.has(k)).map((k) => ({ field: k, details: `The ${k} field is required.` })) };
                 return { ok: false, status: 422, headers: { get: () => 'application/json' }, async text() { return JSON.stringify(body); }, async json() { return body; } };
