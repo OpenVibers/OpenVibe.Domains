@@ -55,9 +55,11 @@ const RECORDED = {
         body: [{ name: 'openvibe.network' }, { name: 'openvibe.email' }],
     },
     dynadot: {
-        url: 'https://api.dynadot.com/restful/v2/domains/list',
-        body: '<?xml version="1.0" encoding="utf-8"?><domains><domain><name>openvibe.network</name>'
-            + '<expiration>2030-01-01</expiration></domain><domain><name>openvibe.email</name></domain></domains>',
+        // 12-09: the account's domains are GET /restful/v2/domains?page=&page_size=, answered in JSON; the old
+        // /restful/v2/domains/list answers 400 "The list must be fully qualified" (Codex, with the saved keys).
+        url: 'https://api.dynadot.com/restful/v2/domains',
+        requires: ['page', 'page_size'],
+        body: { code: 200, message: 'Success', data: { domainInfo: [{ domainName: 'openvibe.network', expiration: '2030-01-01' }, { domainName: 'openvibe.email' }] } },
     },
     spaceship: {
         url: 'https://spaceship.dev/api/v1/domains',
