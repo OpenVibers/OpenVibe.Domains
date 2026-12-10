@@ -153,17 +153,28 @@ async function listGandi(creds, { fetchImpl }) {
     return names;
 }
 
+/** Dynadot's reason in a refusal, JSON ({ message } / { error }) or XML (<error>, <message>), at most 160 characters. */
+function dynadotWhy(text) {
+    const t = String(text || '');
+    try { const j = JSON.parse(t); const m = j && (j.message || j.error || (j.data && j.data.message)); if (m) return String(m).slice(0, 160); } catch { /* not JSON */ }
+    const x = /<(?:error|message)>([^<]{1,300})</i.exec(t);
+    return x ? x[1].trim().slice(0, 160) : '';
+}
+
 /** Dynadot: the domains of the account, from the REST API the secret signs. */
 async function listDynadot(creds, { fetchImpl }) {
     const path = '/restful/v2/domains/list';
-    // The secret signs the request: base64 HMAC-SHA256 over "<apiKey>\n<pathAndQuery>\n\"\"\n<body>".
+    // The secret signs the request: base64 HMAC-SHA256 over "<apiKey>\n<pathAndQuery>\n<X-Request-ID>\n<body>", an absent
+    // request id or body being the empty string (Dynadot's API document). Until 12-09 the empty request id was signed as
+    // the two characters "" and every call answered 400 (Codex tested both saved rows on Network Setup).
     const signature = crypto.createHmac('sha256', String(creds.apiSecret || ''))
-        .update(`${creds.apiKey}\n${path}\n""\n`, 'utf8').digest('base64');
+        .update(`${creds.apiKey}\n${path}\n\n`, 'utf8').digest('base64');
     const res = await get(fetchImpl, `https://api.dynadot.com${path}`, {
         headers: { authorization: `Bearer ${creds.apiKey}`, 'x-signature': signature, accept: 'application/xml' },
     });
     const text = await res.text();
-    if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}.`);
+    // Dynadot's own words when it refuses (a signature, an IP not on the key's list), so the admin's test says why.
+    if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`);
     if (/<status>error<\/status>/i.test(text)) {
         const why = errorFromXml(text) || 'Dynadot refused the request.';
         throw new RegistrarError(why.slice(0, 200));
