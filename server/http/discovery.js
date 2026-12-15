@@ -76,6 +76,11 @@ function createDiscoveryRoutes(ctx) {
         const endings = await everyEnding(host);
         const urls = [
             { loc: abs('/'), ...(lastmod ? { lastmod } : {}), changefreq: 'daily', priority: 1.0 },
+            // 12-15 (the owner: "anything not offered to search engines is offered"): every ending and the developer
+            // page are indexable and were in no sitemap. A /d/<name> page is a lookup of any name: those the home links
+            // are found from it, and people's lookups are never listed here.
+            { loc: abs('/tld'), ...(lastmod ? { lastmod } : {}), changefreq: 'weekly', priority: 0.8 },
+            { loc: abs('/developers'), ...(lastmod ? { lastmod } : {}), changefreq: 'monthly', priority: 0.5 },
             ...endings.map((t) => ({ loc: abs(`/tld/${encodeURIComponent(t.tld)}`), ...(lastmod ? { lastmod } : {}), changefreq: 'weekly', priority: 0.8 })),
         ];
         res.type('application/xml').set('Cache-Control', TEXT_CACHE).send(seo.sitemapXml(urls));

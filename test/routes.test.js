@@ -236,6 +236,8 @@ function stubs() {
             assert.match(r.headers.get('content-type') || '', /^application\/xml/);
             assert.ok(r.text.includes('<loc>https://openvibe.domains/</loc>'));
             assert.ok(r.text.includes('<loc>https://openvibe.domains/tld/dev</loc>'));
+            for (const p of ['/tld', '/developers']) assert.ok(r.text.includes(`<loc>https://openvibe.domains${p}</loc>`), `${p} (12-15)`);
+            assert.ok(!/<loc>https:\/\/openvibe\.domains\/d\//.test(r.text), 'people\'s lookups are never listed');
             assert.ok(r.text.includes('<loc>https://openvibe.domains/tld/com</loc>'));
             assert.ok(r.text.includes('<lastmod>2026-10-28</lastmod>'));
         });
