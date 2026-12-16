@@ -217,14 +217,20 @@ function priceTable(rows, { by = 'ending', label = '', check = null } = {}) {
     const best = rows.length > 1 ? rows.find((r) => !r.currency_other && r.y3 != null) : null;
     const head = by === 'ending' ? 'Ending' : 'Registrar';
     const cell = (r) => {
-        if (by === 'ending') return check ? `<a href="/search?q=${encodeURIComponent(`${check}.${r.tld}`)}" title="${esc(`Check ${check}.${r.tld}`)}">${esc(r.display || dot(r.tld))}</a>` : `<a href="${tldHref(r.tld)}">${esc(r.display || dot(r.tld))}</a>`;
+        if (by === 'ending') return esc(r.display || dot(r.tld));
         const href = r.affiliate_url || r.homepage_url;
         return href ? `<a href="${esc(href)}" rel="noopener${r.affiliate_url ? ' sponsored' : ''}">${esc(r.registrar)}</a>${r.affiliate_url ? '<small class="dm-aff">Affiliate link</small>' : ''}` : esc(r.registrar || '');
     };
     return `<div class="dm-table" role="table" aria-label="${esc(label || 'Prices')}"><div class="dm-tr dm-th" role="row"><span role="columnheader">${head}</span><span role="columnheader">First year</span><span role="columnheader">Renews at</span><span role="columnheader">3 years</span><span role="columnheader">5 years</span></div>`
-        + rows.map((r) => `<div class="dm-tr${r === best ? ' is-best' : ''}${r.trap ? ' is-trap' : ''}" role="row"><span role="cell" class="dm-name">${cell(r)}${r === best ? '<em class="dm-best">Cheapest over 3 years</em>' : ''}${r.trap ? '<em class="dm-trap">Renewal trap</em>' : ''}</span>`
-            + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}</span><span role="cell" data-l="Renews at">${money(r.renew == null ? null : Number(r.renew), r.currency)}</span>`
-            + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}</span></div>`).join('')
+        + rows.map((r) => {
+            const ending = by === 'ending';
+            const tag = ending ? 'a' : 'div';
+            const href = check ? `/search?q=${encodeURIComponent(`${check}.${r.tld}`)}` : tldHref(r.tld);
+            const attrs = ending ? ` href="${href}"${check ? ` title="${esc(`Check ${check}.${r.tld}`)}"` : ''}` : '';
+            return `<${tag} class="dm-tr${r === best ? ' is-best' : ''}${r.trap ? ' is-trap' : ''}" role="row"${attrs}><span role="cell" class="dm-name">${cell(r)}${r === best ? '<em class="dm-best">Cheapest over 3 years</em>' : ''}${r.trap ? '<em class="dm-trap">Renewal trap</em>' : ''}</span>`
+                + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}</span><span role="cell" data-l="Renews at">${money(r.renew == null ? null : Number(r.renew), r.currency)}</span>`
+                + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}</span></${tag}>`;
+        }).join('')
         + '</div>';
 }
 
