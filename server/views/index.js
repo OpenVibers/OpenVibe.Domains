@@ -217,7 +217,10 @@ function priceTable(rows, { by = 'ending', label = '', check = null } = {}) {
     const best = rows.length > 1 ? rows.find((r) => !r.currency_other && r.y3 != null) : null;
     const head = by === 'ending' ? 'Ending' : 'Registrar';
     const cell = (r) => {
-        if (by === 'ending') return check ? `<a href="/search?q=${encodeURIComponent(`${check}.${r.tld}`)}" title="${esc(`Check ${check}.${r.tld}`)}">${esc(r.display || dot(r.tld))}</a>` : `<a href="${tldHref(r.tld)}">${esc(r.display || dot(r.tld))}</a>`;
+        if (by === 'ending') {
+            const href = check ? `/search?q=${encodeURIComponent(`${check}.${r.tld}`)}` : tldHref(r.tld);
+            return `<a class="dm-row-link" href="${href}"${check ? ` title="${esc(`Check ${check}.${r.tld}`)}"` : ''}>${esc(r.display || dot(r.tld))}</a>`;
+        }
         const href = r.affiliate_url || r.homepage_url;
         return href ? `<a href="${esc(href)}" rel="noopener${r.affiliate_url ? ' sponsored' : ''}">${esc(r.registrar)}</a>${r.affiliate_url ? '<small class="dm-aff">Affiliate link</small>' : ''}` : esc(r.registrar || '');
     };

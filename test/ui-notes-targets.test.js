@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('assert'), fs=require('fs'), path=require('path');
+const views=fs.readFileSync(path.join(__dirname,'..','server','views','index.js'),'utf8');
+const css=fs.readFileSync(path.join(__dirname,'..','public','css','domains.css'),'utf8');
+assert.ok(views.includes("return `<a class=\"dm-row-link\""), 'the row has one named link');
+assert.ok(!/<a[^>]*role=\"row\"/.test(views), 'no anchor is the row');
+assert.ok(views.includes('role="row"><span role="cell" class="dm-name"'), 'rows stay divs with the link inside');
+assert.ok((views.match(/class="dm-row-link"/g)||[]).length===1, 'one stretched link per row');
+assert.ok(css.includes('.dm-row-link::after { content: \'\'; position: absolute; inset: 0; }'), 'the link covers its row');
+assert.ok(css.includes('.dm-tr { position: relative;'), 'the row is the containing block');
+assert.ok(css.includes('min-height: 44px;'), 'row targets reach 44 px');
+console.log('ui-notes-targets: Domains stretched row links pass');
