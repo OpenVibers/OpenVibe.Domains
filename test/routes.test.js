@@ -121,6 +121,8 @@ function stubs() {
 
         await check('GET /tld/dev: 200 with priced rows; /.dev: 301; unknown: 404', async () => {
             const r = await t.get('/tld/dev');
+            // The search's empty line suggests names in this ending, never the page's headings (UI note #1302).
+            assert.ok(r.text.includes(`data-ov-trending-items='["sushitruck","mybrand.dev","cozy cafe","pixel.dev"]'`) || r.text.includes('data-ov-trending-items=\'[&quot;sushitruck&quot;,&quot;mybrand.dev&quot;,&quot;cozy cafe&quot;,&quot;pixel.dev&quot;]\''), 'names to price, in .dev');
             assert.strictEqual(r.status, 200);
             assert.match(r.headers.get('cache-control') || '', /public, max-age=300/);
             assert.ok(r.text.includes('.dev') && r.text.includes('Porkbun') && r.text.includes('$34.49'), 'priced ending missing');

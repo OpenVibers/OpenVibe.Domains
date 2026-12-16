@@ -122,8 +122,12 @@ document.addEventListener('DOMContentLoaded', function () { try { if (window.Ope
 }
 
 /** The box that prices a name (the home's is the room hero's; every other page has this one). */
-const searchBox = (value = '') => `<form class="dm-box" role="search" method="get" action="/search"><label class="sc-sr" for="dm-q">A name to price</label>`
-    + `<input id="dm-q" type="search" name="q" value="${esc(value)}" placeholder="Price a name, like sushitruck" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="253">`
+// The line in the empty box suggests names to price (12-16, UI note #1302: with no list of its own it borrowed the page's
+// headings and said "Every registrar" in the search). On an ending's page the examples end in it.
+const EXAMPLES = ['sushitruck', 'mybrand.dev', 'cozy cafe', 'pixel.studio'];
+const examplesFor = (ending) => (ending ? ['sushitruck', `mybrand${ending}`, 'cozy cafe', `pixel${ending}`] : EXAMPLES);
+const searchBox = (value = '', ending = '') => `<form class="dm-box" role="search" method="get" action="/search"><label class="sc-sr" for="dm-q">A name to price</label>`
+    + `<input id="dm-q" type="search" name="q" value="${esc(value)}" placeholder="Price a name, like sushitruck" autocomplete="off" spellcheck="false" enterkeyhint="search" maxlength="253" data-ov-trending-items='${esc(JSON.stringify(examplesFor(ending)))}'>`
     + `<button type="submit" aria-label="Price it">${kit.icon('forward')}</button></form>`;
 
 /** One ending as a tile on the board: the ending, the first year, what three years really cost, a trap warning. */
@@ -283,7 +287,7 @@ function tld({ tld: t, canonical } = {}) {
     const body = `<header class="dm-page-h dm-tld-h"><p class="dm-kicker">${esc(t && t.kind ? `${t.kind} ending` : 'Ending')}</p><h1>${esc(name)}</h1>
 ${facts.length ? `<dl class="dm-facts">${facts.map(([l, v, who]) => `<div><dt>${esc(l)}</dt><dd><b>${v}</b>${who ? `<small>${esc(who)}</small>` : ''}</dd></div>`).join('')}</dl>` : ''}
 ${traps.length ? `<p class="dm-warn">${kit.icon('alert')}<span>${traps.length === 1 ? `${esc(traps[0].registrar)} sells the first year cheap and renews at ${money(Number(traps[0].renew), traps[0].currency)}.` : `${traps.length} registrars sell the first year cheap and renew much higher.`} The 3-year column is the one to read.</span></p>` : ''}
-${searchBox()}</header>
+${searchBox('', t && /^\.[a-z0-9.-]+$/i.test(dot(t.tld)) ? dot(t.tld) : '')}</header>
 <section aria-labelledby="dm-reg-h"><div class="dm-head-row"><h2 id="dm-reg-h">Every registrar</h2></div>
 <p class="dm-fine">From each registrar's own public price list.${latest(rows) ? ` Checked ${esc(day(latest(rows)))}.` : ''} Affiliate links, where there are any, are marked and never change the order.</p>
 ${rows.length ? priceTable(rows, { by: 'registrar', label: `Registrars for ${name}` }) : '<p class="dm-fine">No registrar prices this ending yet.</p>'}</section>
