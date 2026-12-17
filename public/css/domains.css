@@ -336,3 +336,9 @@ html[data-ov-motion=off] .dm-bar span{transform: none !important}
 .dm-mf-row.is-best { outline: 2px solid color-mix(in srgb, var(--room-accent, var(--ovk-accent, #3b82f6)) 55%, transparent); outline-offset: -2px; }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
 /* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
+
+/* Task 69 (12-16): the pricing search, the shortcut chips and the price tiles had no visible keyboard focus
+   (#2041, #2043). */
+#dm-q:focus-visible, #sc-room-q:focus-visible, .dm-box:focus-within { outline: 2px solid var(--room-accent, #3b82f6); outline-offset: 2px; }
+.sc-room-chips a:focus-visible { outline: 2px solid var(--room-accent, #3b82f6); outline-offset: 2px; }
+.dm-tile:focus-visible { outline: 2px solid var(--room-accent, #3b82f6); outline-offset: 2px; }
