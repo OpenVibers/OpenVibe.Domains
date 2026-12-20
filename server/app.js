@@ -28,6 +28,7 @@ const releaseLib = require('openvibe-shared/release');
 const metricsLib = require('openvibe-shared/metrics');
 
 const configLib = require('./config');
+const { createAnalyticsCollector } = require('./analytics');
 const { createHost } = require('./data/host');
 const { createTools } = require('./data/tools');
 const { createApi } = require('./http/api');
@@ -142,6 +143,11 @@ async function createApp(opts = {}) {
         crossOriginResourcePolicy: { policy: 'same-site' },
         referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
+
+    // Server request analytics (plan-analytics-1219 P1): env-gated (ANALYTICS_INGEST_URL + a 32-byte
+    // ANALYTICS_VISITOR_KEY); unset or half-configured → null and nothing is mounted.
+    ctx.analytics = createAnalyticsCollector({ config, fetchImpl, log });
+    if (ctx.analytics) app.use(ctx.analytics);
 
     app.use(cookieParser());
 
