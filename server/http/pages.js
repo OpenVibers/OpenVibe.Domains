@@ -31,7 +31,8 @@ function createPageRoutes(ctx) {
 
     const send = (res, status, page, cache = PAGE_CACHE) => {
         res.status(status).set('Cache-Control', cache).type('html');
-        if (page && page.canonical) res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(page.canonical).header);
+        // Only an indexable page names its Markdown twin in the Link header; a noindex lookup has no twin to name.
+        if (page && page.canonical && !page.noindex) res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(page.canonical).header);
         res.send(typeof page === 'string' ? page : page.html);
     };
     const notFound = (res) => send(res, 404, views.notFound());
@@ -59,6 +60,7 @@ function createPageRoutes(ctx) {
                 html: views.search({ name, check, rows, available: check ? check.status : 'unknown', canonical: abs('/search') }),
                 title: `${name.display || name.ascii}: price and availability`,
                 canonical: abs('/search'),
+                noindex: true,
             };
         }
 
@@ -102,6 +104,7 @@ function createPageRoutes(ctx) {
                 html: views.domain({ name, history, prices: priceRows(rows), status: check ? check.status : null, check, canonical }),
                 title: `${name.display || name.ascii}: public record and history`,
                 canonical,
+                noindex: !(history && Array.isArray(history.snapshots) && history.snapshots.length),
             };
         }
 
