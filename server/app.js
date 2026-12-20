@@ -229,15 +229,62 @@ async function createApp(opts = {}) {
     // reaches the site's own route (and the panel's signed-in pages are never rendered signed out).
     {
         const agentLayer = require('openvibe-shared/agent-layer');
+        const descriptor = require('./agent-descriptor').forBaseUrl(config.baseUrl);
         const agent = express.Router();
-        agent.use((req, _res, next) => {
+        const wantsTwin = (req) => {
             const twinPath = req.path.endsWith('.md');
             const twinFormat = req.query.format === 'markdown';
             const twinAccept = !!(req.headers.accept && req.accepts(['html', 'text/markdown']) === 'text/markdown');
-            if (req.path === '/.well-known/agent.json' || twinPath || twinFormat || twinAccept) return next();
+            return twinPath || twinFormat || twinAccept;
+        };
+        agent.use((req, _res, next) => {
+            if (req.path === '/.well-known/agent.json' || wantsTwin(req)) return next();
             return next('router');
         });
-        agentLayer.mount(agent, { descriptor: require('./agent-descriptor'), render: pages.renderPublicPage });
+        // Canonical paths are normalized before the shared layer builds a twin (so /tld/рф.md and
+        // /tld/рф advertise the same punycode canonical as the HTML page), and a noindex page's
+        // rules travel on its Markdown representation too: X-Robots-Tag noindex and search=no.
+        agent.use((req, res, next) => {
+            if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+            if (req.path === '/.well-known/agent.json' || !wantsTwin(req)) return next();
+            const url = new URL(req.url, 'https://agent.invalid');
+            const namedMd = url.pathname.endsWith('.md') || url.searchParams.get('format') === 'markdown';
+            let path = url.pathname;
+            if (path === '/index.md') path = '/';
+            else if (path.endsWith('.md')) path = path.slice(0, -3);
+            const query = new URLSearchParams(url.searchParams);
+            query.delete('format');
+            Promise.resolve()
+                .then(() => pages.renderPublicPage(path, { query }))
+                .then((page) => {
+                    if (!page) return next();
+                    if (page.canonical) {
+                        try {
+                            const canonical = new URL(page.canonical);
+                            const here = new URL(config.baseUrl);
+                            if (canonical.origin === here.origin) {
+                                let target = canonical.pathname;
+                                if (namedMd) target = target === '/' ? '/index.md' : (target.endsWith('.md') ? target : `${target}.md`);
+                                if (target !== url.pathname) req.url = `${target}${url.search}`;
+                            }
+                        } catch { /* a malformed base URL leaves the request as asked */ }
+                    }
+                    if (page.noindex) {
+                        res.setHeader('X-Robots-Tag', 'noindex, follow');
+                        // openvibe-shared/agent-layer 4.478.0 sets Content-Signal search=yes for every twin;
+                        // a noindex representation must not invite search indexing.
+                        const signal = 'search=no, ai-input=yes, ai-train=yes';
+                        const end = res.end;
+                        res.end = function (...args) {
+                            try { res.setHeader('Content-Signal', signal); } catch { /* headers already sent */ }
+                            return end.apply(this, args);
+                        };
+                    }
+                    return next();
+                })
+                .catch(next);
+        });
+        agentLayer.mount(agent, { descriptor, render: pages.renderPublicPage });
         app.use(agent);
     }
     app.use(pages);

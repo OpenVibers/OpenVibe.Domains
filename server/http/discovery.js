@@ -79,7 +79,7 @@ function createDiscoveryRoutes(ctx) {
         // page are indexable and were in no sitemap. A /d/<name> page is a lookup of any name: those the home links
         // are found from it, and people's lookups are never listed here. Every entry comes from its page's
         // seo-types description (server/seo-pages.js); the release day is its lastmod.
-        const urls = seoPages.sitemapEntries({ endings, updated: lastmod });
+        const urls = seoPages.sitemapEntries({ endings, updated: lastmod, baseUrl: site });
         res.type('application/xml').set('Cache-Control', TEXT_CACHE).send(seo.sitemapXml(urls));
     });
 

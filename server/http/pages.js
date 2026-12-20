@@ -31,6 +31,8 @@ function createPageRoutes(ctx) {
 
     const send = (res, status, page, cache = PAGE_CACHE) => {
         res.status(status).set('Cache-Control', cache).type('html');
+        // noindex belongs to the representation, not only the HTML meta: say so in the HTTP headers too.
+        if (page && page.noindex) res.set('X-Robots-Tag', 'noindex, follow');
         // Only an indexable page names its Markdown twin in the Link header; a noindex lookup has no twin to name.
         if (page && page.canonical && !page.noindex) res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(page.canonical).header);
         res.send(typeof page === 'string' ? page : page.html);
@@ -47,7 +49,7 @@ function createPageRoutes(ctx) {
                 safe(() => host.tlds({ sort: 'popular' })),
                 safe(() => tools.lists({ limit: 10 })),
             ]);
-            return { html: views.home({ endings, lists, canonical: abs('/') }), title: null, canonical: abs('/') };
+            return { html: views.home({ endings, lists, canonical: abs('/'), baseUrl: site() }), title: null, canonical: abs('/') };
         }
 
         if (p === '/search') {
@@ -57,7 +59,7 @@ function createPageRoutes(ctx) {
             const check = await safe(() => host.check(name.ascii));
             const rows = check && Array.isArray(check.prices) ? priceRows(check.prices) : [];
             return {
-                html: views.search({ name, check, rows, available: check ? check.status : 'unknown', canonical: abs('/search') }),
+                html: views.search({ name, check, rows, available: check ? check.status : 'unknown', canonical: abs('/search'), baseUrl: site() }),
                 title: `${name.display || name.ascii}: price and availability`,
                 canonical: abs('/search'),
                 noindex: true,
@@ -66,7 +68,7 @@ function createPageRoutes(ctx) {
 
         if (p === '/tld') {
             const endings = await host.tlds({ sort: 'renew' });
-            return { html: views.endings({ endings, canonical: abs('/tld') }), title: 'Every ending, cheapest to keep', canonical: abs('/tld') };
+            return { html: views.endings({ endings, canonical: abs('/tld'), baseUrl: site() }), title: 'Every ending, cheapest to keep', canonical: abs('/tld') };
         }
 
         const tldMatch = p.match(/^\/tld\/([^/]+)$/);
@@ -79,14 +81,14 @@ function createPageRoutes(ctx) {
             const priced = { ...detail, prices: priceRows(detail.prices) };
             const name = priced.display || `.${priced.tld}`;
             return {
-                html: views.tld({ tld: priced, canonical: abs(`/tld/${encodeURIComponent(tld)}`) }),
+                html: views.tld({ tld: priced, canonical: abs(`/tld/${encodeURIComponent(tld)}`), baseUrl: site() }),
                 title: `${name} domain prices: every registrar, 1, 3 and 5 years`,
                 canonical: abs(`/tld/${encodeURIComponent(tld)}`),
             };
         }
 
         if (p === '/developers') {
-            return { html: views.developers({ canonical: abs('/developers') }), title: 'The Domains API', canonical: abs('/developers') };
+            return { html: views.developers({ canonical: abs('/developers'), baseUrl: site() }), title: 'The Domains API', canonical: abs('/developers') };
         }
 
         const domainMatch = p.match(/^\/d\/([^/]+)$/);
@@ -101,7 +103,7 @@ function createPageRoutes(ctx) {
             const rows = check && Array.isArray(check.prices) ? check.prices.filter((row) => row && row.tld === name.tld) : [];
             const canonical = abs(`/d/${encodeURIComponent(name.ascii)}`);
             return {
-                html: views.domain({ name, history, prices: priceRows(rows), status: check ? check.status : null, check, canonical }),
+                html: views.domain({ name, history, prices: priceRows(rows), status: check ? check.status : null, check, canonical, baseUrl: site() }),
                 title: `${name.display || name.ascii}: public record and history`,
                 canonical,
                 noindex: !(history && Array.isArray(history.snapshots) && history.snapshots.length),

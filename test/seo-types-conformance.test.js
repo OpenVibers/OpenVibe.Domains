@@ -31,8 +31,8 @@ const HISTORY = {
 const host = {
     async tlds() { return { tlds: LIST, next_cursor: null }; },
     async tld(t) {
-        if (t !== 'dev' && t !== 'com') return null;
-        return { tld: t, display: `.${t}`, kind: 'generic', currency: 'USD', prices: PRICES.filter((p) => p.tld === t), history: [] };
+        if (t !== 'dev' && t !== 'com' && t !== 'xn--p1ai') return null;
+        return { tld: t, display: t === 'xn--p1ai' ? '.рф' : `.${t}`, kind: 'generic', currency: 'USD', prices: PRICES.filter((p) => p.tld === t), history: [] };
     },
     async check(name) {
         return {
@@ -42,7 +42,7 @@ const host = {
     },
 };
 const tools = {
-    async history(domain) { return { ...HISTORY, domain }; },
+    async history(domain) { return domain === 'no-history.dev' ? { ...HISTORY, domain, snapshots: [] } : { ...HISTORY, domain }; },
     async lists() { return { most_looked_up: [] }; },
 };
 const fakeRelease = () => {
@@ -142,6 +142,80 @@ const STATIC_MODES = [
         }
         assert.ok(sm.text.includes('<lastmod>2026-10-28</lastmod>'), 'lastmod comes from the release day');
         assert.ok(!sm.text.includes('/search</loc>'), 'the noindex lookup page is not in the sitemap');
+
+        // A noindex page stays noindex on every Markdown representation, not just in its HTML meta.
+        const noindexCases = [
+            { base: '/search?q=sushitruck', md: '/search.md?q=sushitruck', format: '/search?q=sushitruck&format=markdown' },
+            { base: '/d/no-history.dev', md: '/d/no-history.dev.md', format: '/d/no-history.dev?format=markdown' },
+        ];
+        for (const c of noindexCases) {
+            const html = await t.get(c.base);
+            assert.strictEqual(html.status, 200, `${c.base}: HTML status`);
+            assert.match(html.headers.get('x-robots-tag') || '', /noindex/i, `${c.base}: HTML X-Robots-Tag`);
+            const variants = [
+                ['md', c.md, {}],
+                ['Accept', c.base, { headers: { accept: 'text/markdown' } }],
+                ['format', c.format, {}],
+                ['HEAD', c.md, { method: 'HEAD' }],
+            ];
+            for (const [kind, path, opts] of variants) {
+                const r = await t.get(path, opts);
+                assert.strictEqual(r.status, 200, `${c.base} ${kind}: status`);
+                assert.match(r.headers.get('content-type') || '', /^text\/markdown/, `${c.base} ${kind}: Markdown`);
+                assert.match(r.headers.get('x-robots-tag') || '', /noindex/i, `${c.base} ${kind}: X-Robots-Tag noindex`);
+                assert.match(r.headers.get('content-signal') || '', /search=no/, `${c.base} ${kind}: Content-Signal search=no`);
+                assert.ok(!/search=yes/.test(r.headers.get('content-signal') || ''), `${c.base} ${kind}: no search=yes`);
+                if (kind === 'HEAD') assert.strictEqual(r.text, '', `${c.base} HEAD: empty body`);
+            }
+        }
+        // An indexable twin keeps the estate's positive signals.
+        const plainTwin = await t.get('/index.md');
+        assert.match(plainTwin.headers.get('content-signal') || '', /search=yes/, 'indexable twin still invites search');
+        assert.ok(!/noindex/i.test(plainTwin.headers.get('x-robots-tag') || ''), 'indexable twin is not noindex');
+
+        // The normalized canonical (punycode ending) is the same in HTML and every Markdown spelling.
+        const tldHtml = await t.get('/tld/рф');
+        assert.strictEqual(tldHtml.status, 200);
+        assert.ok(tldHtml.text.includes('<link rel="canonical" href="https://openvibe.domains/tld/xn--p1ai">'), 'HTML canonical is punycode');
+        for (const [kind, path, opts] of [
+            ['md', '/tld/рф.md', {}],
+            ['Accept', '/tld/рф', { headers: { accept: 'text/markdown' } }],
+            ['format', '/tld/рф?format=markdown', {}],
+        ]) {
+            const r = await t.get(path, opts);
+            assert.strictEqual(r.status, 200, `рф ${kind}: status`);
+            assert.match(r.text, /canonical: "https:\/\/openvibe\.domains\/tld\/xn--p1ai"/, `рф ${kind}: frontmatter canonical`);
+            assert.ok(r.text.includes('https://openvibe.domains/tld/xn--p1ai'), `рф ${kind}: normalized canonical in Markdown`);
+            assert.ok(!/%D1%80%D1%84/i.test(r.text), `рф ${kind}: no encoded alias in Markdown`);
+            assert.match(r.headers.get('link') || '', /<https:\/\/openvibe\.domains\/tld\/xn--p1ai>; rel="canonical"/, `рф ${kind}: canonical Link header`);
+        }
+
+        // A configured BASE_URL (staging) is honored in HTML, JSON-LD, Link headers, twins and the sitemap.
+        const staged = await boot({ baseUrl: 'https://staging.openvibe.domains', host, tools, release: fakeRelease() });
+        try {
+            const home = await staged.get('/');
+            assert.strictEqual(home.status, 200);
+            assert.ok(home.text.includes('<link rel="canonical" href="https://staging.openvibe.domains/">'), 'staging HTML canonical');
+            assert.ok(home.text.includes('<link rel="alternate" type="text/markdown" href="https://staging.openvibe.domains/index.md">'), 'staging head twin link');
+            assert.ok(((await staged.get('/tld')).text).includes('<link rel="canonical" href="https://staging.openvibe.domains/tld">'), 'staging endings canonical');
+            const ld = [...home.text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+            const website = ld.find((x) => x['@type'] === 'WebSite');
+            assert.ok(website && website.url === 'https://staging.openvibe.domains', 'JSON-LD website URL honors BASE_URL');
+            assert.ok(website && website.potentialAction && /https:\/\/staging\.openvibe\.domains\/search\?q=/.test(website.potentialAction.target && website.potentialAction.target.urlTemplate), 'JSON-LD SearchAction honors BASE_URL');
+            assert.match(home.headers.get('link') || '', /<https:\/\/staging\.openvibe\.domains\/index\.md>; rel="alternate"; type="text\/markdown"/, 'staging Link header');
+            const md = await staged.get('/index.md');
+            assert.strictEqual(md.status, 200);
+            assert.match(md.text, /canonical: "https:\/\/staging\.openvibe\.domains\/"/, 'staging Markdown canonical');
+            assert.ok(md.text.includes('(https://staging.openvibe.domains/)'), 'staging Markdown HTML link');
+            const smStaged = await staged.get('/sitemap.xml');
+            assert.ok(smStaged.text.includes('<loc>https://staging.openvibe.domains/</loc>'), 'staging sitemap home');
+            assert.ok(smStaged.text.includes('<loc>https://staging.openvibe.domains/tld</loc>'), 'staging sitemap endings');
+            assert.ok(smStaged.text.includes('<loc>https://staging.openvibe.domains/tld/dev</loc>'), 'staging sitemap ending');
+            assert.ok(!smStaged.text.includes('<loc>https://openvibe.domains'), 'staging sitemap has no production URLs');
+            const manifest = await staged.get('/.well-known/agent.json');
+            assert.strictEqual(manifest.json().home, 'https://staging.openvibe.domains', 'agent manifest honors BASE_URL');
+        } finally { await staged.close(); }
+
         console.log('seo-types conformance: Domains pages described once, twins and sitemap from the same objects: passed');
     } finally { await t.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

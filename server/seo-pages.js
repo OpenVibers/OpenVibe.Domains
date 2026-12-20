@@ -9,6 +9,8 @@ const rooms = require('openvibe-shared/rooms');
 
 const SITE = 'domains';
 const ROOM_LINE = rooms.get('domains').line;
+const DEFAULT_BASE = 'https://openvibe.domains';
+const baseOf = (baseUrl) => String(baseUrl || DEFAULT_BASE).replace(/\/+$/, '') || DEFAULT_BASE;
 
 const INPUTS = Object.freeze({
     home: Object.freeze({
@@ -41,9 +43,12 @@ const INPUTS = Object.freeze({
 });
 
 /** Describe one input with its robots rule kept beside the described page's head, JSON-LD and sitemap entry. */
-function build(input) {
+function build(input, baseUrl = DEFAULT_BASE) {
     const robots = input.robots || 'index, follow';
-    const page = describe({ ...input, robots });
+    const siteUrl = baseOf(baseUrl);
+    const withSite = { ...input, siteUrl };
+    if (input.type === 'home') withSite.searchUrl = `${siteUrl}/search?q={q}`;
+    const page = describe({ ...withSite, robots });
     return { ...page, robots, indexable: robots.startsWith('index') };
 }
 
@@ -54,14 +59,23 @@ function staticPages() {
 }
 
 const PAGES = staticPages();
+const pageCache = new Map();
 
-/** The described static public page for a mode ('home', 'endings', 'developers'). */
-function pageOf(mode) {
-    return Object.prototype.hasOwnProperty.call(PAGES, mode) ? PAGES[mode] : null;
+/** The described static public page for a mode ('home', 'endings', 'developers'), on the configured base URL. */
+function pageOf(mode, baseUrl = DEFAULT_BASE) {
+    if (!Object.prototype.hasOwnProperty.call(INPUTS, mode)) return null;
+    const base = baseOf(baseUrl);
+    if (base === DEFAULT_BASE) return PAGES[mode];
+    if (!pageCache.has(base)) {
+        const out = {};
+        for (const [m, input] of Object.entries(INPUTS)) out[m] = build(input, base);
+        pageCache.set(base, Object.freeze(out));
+    }
+    return pageCache.get(base)[mode] || null;
 }
 
 /** One domain ending's page: every registrar's prices and their history. */
-function tldPage({ tld, display = '', updated = null } = {}) {
+function tldPage({ tld, display = '', updated = null } = {}, baseUrl = DEFAULT_BASE) {
     const name = display || `.${tld}`;
     return build({
         type: 'listing',
@@ -70,11 +84,11 @@ function tldPage({ tld, display = '', updated = null } = {}) {
         title: `${name} domain prices: every registrar, 1, 3 and 5 years`,
         answer: 'See what this ending costs at every registrar. Compare the first year, renewal and the real three-year total.',
         ...(updated ? { updated } : {}),
-    });
+    }, baseUrl);
 }
 
 /** A name lookup result: not indexed, and no twin is named for it. */
-function searchPage({ full = '' } = {}) {
+function searchPage({ full = '' } = {}, baseUrl = DEFAULT_BASE) {
     return build({
         type: 'item',
         site: SITE,
@@ -82,11 +96,11 @@ function searchPage({ full = '' } = {}) {
         title: `${full}: price and availability`,
         answer: 'Check whether a domain name is free and compare what every ending costs to register and keep.',
         robots: 'noindex, follow',
-    });
+    }, baseUrl);
 }
 
 /** One domain's public record and history; search engines index it only when there is a history to read. */
-function domainPage({ id, titleName = '', indexable = false, updated = null } = {}) {
+function domainPage({ id, titleName = '', indexable = false, updated = null } = {}, baseUrl = DEFAULT_BASE) {
     const full = titleName || id || '';
     return build({
         type: 'item',
@@ -96,22 +110,23 @@ function domainPage({ id, titleName = '', indexable = false, updated = null } = 
         answer: 'Read the public record and history of a domain name. See what its ending costs at each registrar.',
         robots: indexable ? 'index, follow' : 'noindex, follow',
         ...(updated ? { updated } : {}),
-    });
+    }, baseUrl);
 }
 
 /** Sitemap entries built from the same descriptions: home, every ending listing, developers and each ending. */
-function sitemapEntries({ endings = [], updated = null } = {}) {
+function sitemapEntries({ endings = [], updated = null, baseUrl = DEFAULT_BASE } = {}) {
     const extra = updated ? { updated } : {};
+    const base = baseOf(baseUrl);
     const described = [
-        [build({ ...INPUTS.home, ...extra }), { changefreq: 'daily', priority: 1.0 }],
-        [build({ ...INPUTS.endings, ...extra }), { changefreq: 'weekly', priority: 0.8 }],
-        [build({ ...INPUTS.developers, ...extra }), { changefreq: 'monthly', priority: 0.5 }],
+        [build({ ...INPUTS.home, ...extra }, base), { changefreq: 'daily', priority: 1.0 }],
+        [build({ ...INPUTS.endings, ...extra }, base), { changefreq: 'weekly', priority: 0.8 }],
+        [build({ ...INPUTS.developers, ...extra }, base), { changefreq: 'monthly', priority: 0.5 }],
         ...(endings || []).filter((t) => t && typeof t.tld === 'string' && t.tld).map((t) => [
-            tldPage({ tld: t.tld, display: t.display, updated }),
+            tldPage({ tld: t.tld, display: t.display, updated }, base),
             { changefreq: 'weekly', priority: 0.8 },
         ]),
     ];
     return described.map(([page, hints]) => ({ ...page.sitemap, ...hints }));
 }
 
-module.exports = { SITE, ROOM_LINE, INPUTS, PAGES, pageOf, tldPage, searchPage, domainPage, sitemapEntries };
+module.exports = { SITE, ROOM_LINE, DEFAULT_BASE, INPUTS, PAGES, pageOf, tldPage, searchPage, domainPage, sitemapEntries };
