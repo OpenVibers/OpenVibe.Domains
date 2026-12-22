@@ -35,8 +35,8 @@ function done() {
  *   const t = await boot({ host, tools, network, providers, fetchImpl, now });
  *   await t.get(path, { method, headers, cookie, form, json, bearer, origin })
  */
-async function boot({ config, host, tools, release, network = null, providers, fetchImpl, now } = {}) {
-    const env = { NODE_ENV: 'test', PORT: '0', BASE_URL: 'https://openvibe.domains', TRUST_PROXY: '1' };
+async function boot({ config, baseUrl = 'https://openvibe.domains', host, tools, release, network = null, providers, fetchImpl, now } = {}) {
+    const env = { NODE_ENV: 'test', PORT: '0', BASE_URL: baseUrl, TRUST_PROXY: '1' };
     // Every boot gets a Network stand-in: the sign-in routes and the readiness check talk to it.
     const ownNetwork = network ? null : await startNetwork();
     network = network || ownNetwork;

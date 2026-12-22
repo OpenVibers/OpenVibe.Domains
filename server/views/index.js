@@ -23,6 +23,7 @@ const sc = require('openvibe-shared/showcase');
 const rooms = require('openvibe-shared/rooms');
 const { priceRows } = require('../pricing');
 const { foldSection } = require('./short');
+const seoPages = require('../seo-pages');
 
 const NAME = 'OpenVibe.Domains';
 const NETWORK = 'https://openvibe.network';
@@ -73,8 +74,14 @@ const NAV = [
     { label: 'API', href: '/developers', icon: 'code', more: true },
 ];
 
-/** The page around a body: the shared shell with the room's stylesheets and behaviour. */
-function layout({ title, description, canonical, robots = 'index, follow', body, active = '/', jsonLd = [], agentLayer = false }) {
+/**
+ * The page around a body: the shared shell with the room's stylesheets and behaviour. A described page
+ * (server/seo-pages.js) supplies its title, answer, canonical, robots, JSON-LD and Markdown twin links; the not-found
+ * page keeps its plain noindex shell.
+ */
+function layout({ page = null, title, description, canonical, robots = 'index, follow', body, active = '/', jsonLd = [], agentLayer = false }) {
+    const described = page || null;
+    const pageTitle = described ? described.title : (title || `${NAME}: ${ROOM.line}`);
     const navbar = {
         service: 'domains',
         apiBase: NETWORK,
@@ -87,20 +94,20 @@ function layout({ title, description, canonical, robots = 'index, follow', body,
         loginUrl: '/auth/login?next={path}',
         logoutUrl: '/auth/logout?next={path}',
         search: { page: '/search', label: NAME },
-        history: { type: 'page', title: title || NAME },
+        history: { type: 'page', title: pageTitle || NAME },
     };
     const footer = { service: 'domains', variant: 'full', mount: '#ov-footer', brandName: NAME };
     return shell.page({
         name: NAME,
         lang: 'en',
-        title: title || `${NAME}: ${ROOM.line}`,
-        titleSuffix: title ? ` · ${NAME}` : '',
+        title: pageTitle,
+        titleSuffix: described || title ? ` · ${NAME}` : '',
         siteName: NAME,
-        description: description || `${ROOM.line}. Every ending and registrar for a name, with what you will really pay over 1, 3 and 5 years.`,
-        canonical,
-        agentLayer,
-        robots,
-        jsonLd,
+        description: described ? described.answer : (description || `${ROOM.line}. Every ending and registrar for a name, with what you will really pay over 1, 3 and 5 years.`),
+        canonical: described ? described.url : canonical,
+        agentLayer: described ? described.indexable : agentLayer,
+        robots: described ? described.robots : robots,
+        jsonLd: described ? described.jsonLd : jsonLd,
         home: '/',
         navLinks: NAV,
         navbar,
@@ -155,7 +162,7 @@ function totalPicture(r) {
         + `<div class="is-total"><small>${esc(r.display || dot(r.tld))} for 3 years</small><b>${money(r.y3, r.currency)}</b></div></div>`;
 }
 
-function home({ endings, lists, canonical } = {}) {
+function home({ endings, lists, canonical, baseUrl } = {}) {
     // The home's board shows the endings people mean (generic and country codes), not second-level ones like
     // augustow.pl or punycode endings, which are on /tld.
     const rows = priceRows((endings && endings.tlds) || []).filter((r) => !r.currency_other && r.y3 != null && !String(r.tld).includes('.') && !/^xn--/.test(String(r.tld)));
@@ -208,7 +215,7 @@ function home({ endings, lists, canonical } = {}) {
     // the room is one or two screens. Both stay in the page for the crawlers and open where there is room.
     body = foldSection(body, 'class="sc-faq"', 'faq-fold');
     body = foldSection(body, 'class="sc-code"', 'dev-fold');
-    return layout({ agentLayer: true, title: null, canonical, body: `<div class="dm-wrap">${body}</div>`, active: '/', jsonLd: [{ '@context': 'https://schema.org', '@type': 'WebSite', name: NAME, url: 'https://openvibe.domains/', potentialAction: { '@type': 'SearchAction', target: 'https://openvibe.domains/search?q={name}', 'query-input': 'required name=name' } }] });
+    return layout({ page: seoPages.pageOf('home', baseUrl), body: `<div class="dm-wrap">${body}</div>`, active: '/' });
 }
 
 /** A table of priced rows: ending or registrar first, then the year totals, sorted by 3 years. */
@@ -237,7 +244,7 @@ const STATUS = {
     reserved: ['is-taken', 'Reserved by the registry'],
 };
 
-function search({ name, check, rows = [], available } = {}) {
+function search({ name, check, rows = [], available, baseUrl } = {}) {
     const full = check && check.display ? check.display : name ? (name.display || name.ascii) : '';
     const [cls, said] = STATUS[available] || ['is-unknown', 'The registry did not answer'];
     const facts = check && available === 'registered' ? [check.registrar ? `with ${esc(check.registrar)}` : '', check.expires ? `until ${esc(day(check.expires))}` : ''].filter(Boolean).join(' ') : '';
@@ -248,14 +255,14 @@ ${available === 'registered' && check ? `<p class="dm-act"><a class="dm-btn" hre
 ${rows.length ? `<section aria-labelledby="dm-all-h"><div class="dm-head-row"><h2 id="dm-all-h">${esc(label)} in every ending</h2></div>
 <p class="dm-fine">What each ending costs to register and keep, cheapest over three years first. Availability is checked for <b>${esc(full)}</b>; tap another ending to check it.${latest(rows) ? ` Prices checked ${esc(day(latest(rows)))}.` : ''}</p>
 ${priceTable(rows, { by: 'ending', label: `${label} in every ending`, check: name ? name.label : null })}</section>` : '<p class="dm-fine">No prices for this name\'s endings yet.</p>'}`;
-    return layout({ agentLayer: true, title: `${full}: price and availability`, description: `${full}: whether it is free, and what every ending costs over 1, 3 and 5 years.`, robots: 'noindex, follow', body: `<div class="dm-wrap">${body}</div>`, active: '/' });
+    return layout({ page: seoPages.searchPage({ full }, baseUrl), body: `<div class="dm-wrap">${body}</div>`, active: '/' });
 }
 
-function endings({ endings: list, canonical } = {}) {
+function endings({ endings: list, canonical, baseUrl } = {}) {
     const rows = priceRows((list && list.tlds) || []);
     const body = `<header class="dm-page-h"><h1>Every ending</h1><p class="dm-lede">All the endings OpenVibe prices, cheapest to keep over three years first.${latest(rows) ? ` Prices checked ${esc(day(latest(rows)))}.` : ''}</p>${searchBox()}</header>
 ${rows.length ? priceTable(rows, { by: 'ending', label: 'Every ending' }) : kit.empty({ title: 'No prices yet', text: 'The price lists are being read. Try again in a few minutes.' })}`;
-    return layout({ agentLayer: true, title: 'Every ending, cheapest to keep', description: 'Every domain ending OpenVibe prices, sorted by what three years really cost.', canonical, body: `<div class="dm-wrap">${body}</div>`, active: '/tld' });
+    return layout({ page: seoPages.pageOf('endings', baseUrl), body: `<div class="dm-wrap">${body}</div>`, active: '/tld' });
 }
 
 /** A small history chart: each registrar's first-year price over time, as steps (real changes only). */
@@ -275,7 +282,7 @@ function historyChart(history, currency) {
     return `<figure class="dm-chart"><svg viewBox="0 0 600 160" role="img" aria-label="First-year price over time">${lines}</svg><figcaption>First-year price over time${currency && currency !== 'USD' ? ` (${esc(currency)})` : ''}, each registrar a line.</figcaption></figure>`;
 }
 
-function tld({ tld: t, canonical } = {}) {
+function tld({ tld: t, canonical, baseUrl } = {}) {
     const rows = (t && t.prices) || [];
     const name = t ? (t.display || dot(t.tld)) : '';
     const best = rows.find((r) => !r.currency_other && r.y3 != null);
@@ -295,10 +302,10 @@ ${searchBox('', t && /^\.[a-z0-9.-]+$/i.test(dot(t.tld)) ? dot(t.tld) : '')}</he
 <p class="dm-fine">From each registrar's own public price list.${latest(rows) ? ` Checked ${esc(day(latest(rows)))}.` : ''} Affiliate links, where there are any, are marked and never change the order.</p>
 ${rows.length ? priceTable(rows, { by: 'registrar', label: `Registrars for ${name}` }) : '<p class="dm-fine">No registrar prices this ending yet.</p>'}</section>
 <section aria-labelledby="dm-hist-h"><h2 id="dm-hist-h">Price history</h2>${chart || `<p class="dm-fine">No price changes recorded${rows.length && rows[0].first_seen_at ? ` since ${esc(day(rows.map((r) => r.first_seen_at).filter(Boolean).sort()[0]))}` : ''}. Every change from now on is kept here.</p>`}</section>`;
-    return layout({ agentLayer: true, title: `${name} domain prices: every registrar, 1, 3 and 5 years`, description: `What ${name} costs at every registrar OpenVibe reads: first year, renewal and the real 3- and 5-year totals.`, canonical, body: `<div class="dm-wrap">${body}</div>`, active: '/tld' });
+    return layout({ page: seoPages.tldPage({ tld: t && t.tld, display: name }, baseUrl), body: `<div class="dm-wrap">${body}</div>`, active: '/tld' });
 }
 
-function domain({ name, history, prices = [], status = null, check = null, canonical } = {}) {
+function domain({ name, history, prices = [], status = null, check = null, canonical, baseUrl } = {}) {
     const full = name ? (name.display || name.ascii) : '';
     const h = history || {};
     const snaps = Array.isArray(h.snapshots) ? h.snapshots : [];
@@ -319,11 +326,11 @@ ${status ? `<p class="dm-status ${(STATUS[status] || ['is-unknown'])[0]}"><span 
 <section aria-labelledby="dm-rec-h"><h2 id="dm-rec-h">Public record</h2>${record || `<p class="dm-fine">OpenVibe keeps a domain's history once it has been looked up ${Number(h.min_lookups || 5)} times${h.lookups ? ` (${Number(h.lookups)} so far)` : ''}. <a href="https://whois.openvibe.tools/?q=${encodeURIComponent(name ? name.ascii : '')}">Look it up now on OpenVibe.Tools</a>.</p>`}
 ${timeline ? `<h3>What changed</h3>${timeline}` : ''}</section>
 ${prices.length ? `<section aria-labelledby="dm-p-h"><h2 id="dm-p-h">What ${esc(dot(name.tld))} costs</h2>${priceTable(prices, { by: 'ending', label: `${dot(name.tld)} prices` })}</section>` : ''}`;
-    return layout({ agentLayer: true, title: `${full}: public record and history`, description: `${full}: its registrar, dates and how they changed, from public records only.`, canonical, robots: snaps.length ? 'index, follow' : 'noindex, follow', body: `<div class="dm-wrap">${body}</div>` });
+    return layout({ page: seoPages.domainPage({ id: name ? name.ascii : '', titleName: full, indexable: snaps.length > 0 }, baseUrl), body: `<div class="dm-wrap">${body}</div>` });
 }
 
 /** The API, for people and agents: every endpoint with a call that copies. */
-function developers({ canonical } = {}) {
+function developers({ canonical, baseUrl } = {}) {
     const rows = [
         ['GET /api/v1/search?q=sushitruck', 'A name: whether it is free (the registry\'s answer) and every ending\'s prices with 1, 3 and 5-year totals, cheapest over three years first.'],
         ['GET /api/v1/tlds?sort=renew', 'Every ending OpenVibe prices (sort popular, tld, register or renew; q, kind and page narrow it).'],
@@ -334,7 +341,7 @@ function developers({ canonical } = {}) {
 <section aria-labelledby="dm-ep-h"><h2 id="dm-ep-h">Endpoints</h2><dl class="dm-eps">${rows.map(([ep, what]) => `<div><dt><code>${esc(ep)}</code></dt><dd>${esc(what)}</dd></div>`).join('')}</dl></section>
 ${sc.code({ title: 'Try it', samples: [{ label: 'Price a name', lang: 'bash', code: 'curl "https://openvibe.domains/api/v1/search?q=sushitruck"' }, { label: 'JavaScript', lang: 'js', code: "const r = await fetch('https://openvibe.domains/api/v1/tlds/dev').then((x) => x.json());\nconsole.log(r.tld.prices[0]);" }] })}
 <p class="dm-fine">Limits: 120 requests a minute from one address. Errors are problem+json (RFC 9457). <a href="/llms.txt">llms.txt</a> describes the site for agents.</p>`;
-    return layout({ agentLayer: true, title: 'The Domains API', description: 'Open JSON for domain prices, availability and history: every ending and registrar, with 1, 3 and 5-year totals.', canonical, body: `<div class="dm-wrap">${body}</div>`, active: '/developers' });
+    return layout({ page: seoPages.pageOf('developers', baseUrl), body: `<div class="dm-wrap">${body}</div>`, active: '/developers' });
 }
 
 function notFound() {
