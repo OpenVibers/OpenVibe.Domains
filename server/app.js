@@ -229,8 +229,18 @@ async function createApp(opts = {}) {
     // reaches the site's own route (and the panel's signed-in pages are never rendered signed out).
     {
         const agentLayer = require('openvibe-shared/agent-layer');
+        const { AsyncLocalStorage } = require('async_hooks');
         const descriptor = require('./agent-descriptor').forBaseUrl(config.baseUrl);
         const agent = express.Router();
+        // One public-page snapshot per request: the twin decision (canonical, noindex, Content-Signal) and the
+        // Markdown body are built from the same render, so a changing history lookup cannot mix robots or
+        // canonical of one answer with the body of another.
+        const snapshotStore = new AsyncLocalStorage();
+        const renderForRequest = (rawPath, opts) => {
+            const snap = snapshotStore.getStore();
+            if (snap && snap.held) { snap.held = false; snap.path = rawPath; return Promise.resolve(snap.page); }
+            return pages.renderPublicPage(rawPath, opts);
+        };
         const wantsTwin = (req) => {
             const twinPath = req.path.endsWith('.md');
             const twinFormat = req.query.format === 'markdown';
@@ -254,37 +264,42 @@ async function createApp(opts = {}) {
             else if (path.endsWith('.md')) path = path.slice(0, -3);
             const query = new URLSearchParams(url.searchParams);
             query.delete('format');
-            Promise.resolve()
-                .then(() => pages.renderPublicPage(path, { query }))
-                .then((page) => {
-                    if (!page) return next();
-                    if (page.canonical) {
-                        try {
-                            const canonical = new URL(page.canonical);
-                            const here = new URL(config.baseUrl);
-                            if (canonical.origin === here.origin) {
-                                let target = canonical.pathname;
-                                if (namedMd) target = target === '/' ? '/index.md' : (target.endsWith('.md') ? target : `${target}.md`);
-                                if (target !== url.pathname) req.url = `${target}${url.search}`;
-                            }
-                        } catch { /* a malformed base URL leaves the request as asked */ }
-                    }
-                    if (page.noindex) {
-                        res.setHeader('X-Robots-Tag', 'noindex, follow');
-                        // openvibe-shared/agent-layer 4.478.0 sets Content-Signal search=yes for every twin;
-                        // a noindex representation must not invite search indexing.
-                        const signal = 'search=no, ai-input=yes, ai-train=yes';
-                        const end = res.end;
-                        res.end = function (...args) {
-                            try { res.setHeader('Content-Signal', signal); } catch { /* headers already sent */ }
-                            return end.apply(this, args);
-                        };
-                    }
-                    return next();
-                })
-                .catch(next);
+            const snap = { held: true, page: null, path: path };
+            snapshotStore.run(snap, () => {
+                Promise.resolve()
+                    .then(() => pages.renderPublicPage(path, { query }))
+                    .then((page) => {
+                        snap.page = page;
+                        snap.held = false;
+                        if (!page) return next();
+                        if (page.canonical) {
+                            try {
+                                const canonical = new URL(page.canonical);
+                                const here = new URL(config.baseUrl);
+                                if (canonical.origin === here.origin) {
+                                    let target = canonical.pathname;
+                                    if (namedMd) target = target === '/' ? '/index.md' : (target.endsWith('.md') ? target : `${target}.md`);
+                                    if (target !== url.pathname) req.url = `${target}${url.search}`;
+                                }
+                            } catch { /* a malformed base URL leaves the request as asked */ }
+                        }
+                        if (page.noindex) {
+                            res.setHeader('X-Robots-Tag', 'noindex, follow');
+                            // openvibe-shared/agent-layer 4.478.0 sets Content-Signal search=yes for every twin;
+                            // a noindex representation must not invite search indexing.
+                            const signal = 'search=no, ai-input=yes, ai-train=yes';
+                            const end = res.end;
+                            res.end = function (...args) {
+                                try { res.setHeader('Content-Signal', signal); } catch { /* headers already sent */ }
+                                return end.apply(this, args);
+                            };
+                        }
+                        return next();
+                    })
+                    .catch(next);
+            });
         });
-        agentLayer.mount(agent, { descriptor, render: pages.renderPublicPage });
+        agentLayer.mount(agent, { descriptor, render: renderForRequest });
         app.use(agent);
     }
     app.use(pages);
