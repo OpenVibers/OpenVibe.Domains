@@ -270,7 +270,6 @@ async function createApp(opts = {}) {
                     .then(() => pages.renderPublicPage(path, { query }))
                     .then((page) => {
                         snap.page = page;
-                        snap.held = false;
                         if (!page) return next();
                         if (page.canonical) {
                             try {

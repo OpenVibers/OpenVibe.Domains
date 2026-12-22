@@ -168,6 +168,51 @@ const STATIC_MODES = [
                 if (kind === 'HEAD') assert.strictEqual(r.text, '', `${c.base} HEAD: empty body`);
             }
         }
+        // A history lookup that changes between an HTML render and a Markdown render must not mix two
+        // snapshots in one request: headers and body come from the first answer, with one render per twin.
+        const realHistory = tools.history;
+        try {
+            const twinVariants = [
+                ['named', '/d/flip.dev.md', {}],
+                ['format', '/d/flip.dev?format=markdown', {}],
+                ['Accept', '/d/flip.dev', { headers: { accept: 'text/markdown' } }],
+                ['HEAD', '/d/flip.dev.md', { method: 'HEAD' }],
+            ];
+            for (const [direction, firstHasHistory] of [['present→empty', true], ['empty→present', false]]) {
+                for (const [kind, path, opts] of twinVariants) {
+                    let historyCalls = 0;
+                    tools.history = async (domain) => {
+                        if (domain !== 'flip.dev') return realHistory(domain);
+                        historyCalls++;
+                        const hasHistory = historyCalls === 1 ? firstHasHistory : !firstHasHistory;
+                        return { ...HISTORY, domain, snapshots: hasHistory ? HISTORY.snapshots : [] };
+                    };
+                    const r = await t.get(path, opts);
+                    assert.strictEqual(r.status, 200, `${direction} ${kind}: status`);
+                    assert.strictEqual(historyCalls, 1, `${direction} ${kind}: one render/history answer`);
+                    assert.match(r.headers.get('content-type') || '', /^text\/markdown/, `${direction} ${kind}: Markdown`);
+                    assert.match(r.headers.get('link') || '', /<https:\/\/openvibe\.domains\/d\/flip\.dev>; rel="canonical"/, `${direction} ${kind}: canonical Link header`);
+                    if (firstHasHistory) {
+                        assert.ok(!/noindex/i.test(r.headers.get('x-robots-tag') || ''), `${direction} ${kind}: indexable first answer has no noindex`);
+                        assert.match(r.headers.get('content-signal') || '', /search=yes/, `${direction} ${kind}: indexable Content-Signal`);
+                    } else {
+                        assert.match(r.headers.get('x-robots-tag') || '', /noindex/i, `${direction} ${kind}: noindex X-Robots-Tag`);
+                        assert.match(r.headers.get('content-signal') || '', /search=no/, `${direction} ${kind}: noindex Content-Signal`);
+                    }
+                    if (kind !== 'HEAD') {
+                        assert.ok(r.text.includes('canonical: "https://openvibe.domains/d/flip.dev"'), `${direction} ${kind}: canonical front matter`);
+                        if (firstHasHistory) {
+                            assert.ok(r.text.includes('Example Registrar'), `${direction} ${kind}: body keeps the first history answer`);
+                        } else {
+                            assert.ok(r.text.includes("OpenVibe keeps a domain's history"), `${direction} ${kind}: body keeps the first empty-history answer`);
+                            assert.ok(!r.text.includes('Example Registrar'), `${direction} ${kind}: second history answer does not leak into body`);
+                        }
+                    }
+                }
+            }
+        } finally {
+            tools.history = realHistory;
+        }
         // An indexable twin keeps the estate's positive signals.
         const plainTwin = await t.get('/index.md');
         assert.match(plainTwin.headers.get('content-signal') || '', /search=yes/, 'indexable twin still invites search');
