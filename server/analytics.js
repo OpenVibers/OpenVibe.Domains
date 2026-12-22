@@ -12,6 +12,27 @@
 const { collect } = require('openvibe-sdk/analytics');
 const { serviceAuth } = require('openvibe-contracts');
 
+/** The full Express route template with its mount prefix, or null — never a raw path or query. */
+function routeTemplateOf(req) {
+    const path = req && req.route && req.route.path;
+    if (path == null) return null;
+    const one = Array.isArray(path) ? path[0] : path;
+    if (one instanceof RegExp) return null;
+    const base = req && typeof req.baseUrl === 'string' ? req.baseUrl : '';
+    return `${base}${String(one)}`;
+}
+
+/**
+ * A client address only when the app's trusted proxy (express `trust proxy`) supplied a forwarded address.
+ * Direct/untrusted requests return null so the SDK omits visitor and session IDs instead of hashing the
+ * socket peer (loopback behind nginx would collapse every visitor with the same user agent into one).
+ */
+function clientIp(req) {
+    const ips = req && req.ips;
+    if (!Array.isArray(ips) || ips.length === 0) return null;
+    return typeof req.ip === 'string' && req.ip ? req.ip : null;
+}
+
 function createAnalyticsCollector({ config, fetchImpl, log = console, env = process.env } = {}) {
     const ingestUrl = env.ANALYTICS_INGEST_URL || '';
     if (!ingestUrl) return null;
@@ -32,6 +53,8 @@ function createAnalyticsCollector({ config, fetchImpl, log = console, env = proc
         return collect({
             ingestUrl, site, fetch: fetchImpl,
             visitorKey: env.ANALYTICS_VISITOR_KEY,
+            clientIp,
+            describeRequest: (req) => ({ route: routeTemplateOf(req) }),
             getServiceToken: async () => {
                 if (!tokens) throw new Error('Domains has no service token (OV_OAUTH_CLIENT_SECRET / Network internal URL), so analytics cannot be sent');
                 const headers = await tokens.authHeaders();
@@ -46,4 +69,4 @@ function createAnalyticsCollector({ config, fetchImpl, log = console, env = proc
     }
 }
 
-module.exports = { createAnalyticsCollector };
+module.exports = { createAnalyticsCollector, clientIp, routeTemplateOf };

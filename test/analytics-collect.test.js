@@ -35,9 +35,9 @@ function builder(over = {}) {
     return createAnalyticsCollector({ config: CONFIG, log: silent, ...over });
 }
 
-async function get(port, path) {
+async function get(port, path, headers = {}) {
     return new Promise((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port, path }, (res) => {
+        http.get({ host: '127.0.0.1', port, path, headers }, (res) => {
             res.resume();
             res.on('end', () => resolve(res.statusCode));
         }).on('error', reject);
@@ -71,11 +71,26 @@ async function get(port, path) {
         const collector = builder({ fetchImpl: fakeFetch(calls) });
         assert.ok(collector, 'configured env: collector built');
         const app = express();
+        app.set('trust proxy', 2);
         app.use(collector);
+        const api = express.Router();
+        api.get('/search', (req, res) => res.send('api ok'));
+        app.use('/api/v1', api);
         app.get('/api/v1/domains/:name', (req, res) => res.send('ok'));
+        app.get('/search', (req, res) => res.send('page ok'));
         const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+        const UA = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0';
+        const proxied = (ip, extra = {}) => ({ 'x-forwarded-for': ip, 'user-agent': UA, ...extra });
         try {
-            assert.strictEqual(await get(server.address().port, '/api/v1/domains/example'), 200);
+            assert.strictEqual(await get(server.address().port, '/api/v1/domains/example', proxied('203.0.113.10')), 200);
+            assert.strictEqual(await get(server.address().port, '/api/v1/search?q=secret', proxied('203.0.113.10')), 200);
+            assert.strictEqual(await get(server.address().port, '/search?q=private', proxied('203.0.113.10')), 200);
+            assert.strictEqual(await get(server.address().port, '/search?q=second', proxied('203.0.113.99')), 200);
+            assert.strictEqual(await get(server.address().port, '/search?q=direct', { 'user-agent': UA }), 200);
+            assert.strictEqual(await get(server.address().port, '/search', proxied('203.0.113.11', { 'user-agent': 'MysteryClient/1.0' })), 200);
+            assert.strictEqual(await get(server.address().port, '/search', proxied('203.0.113.12', { dnt: '1' })), 200);
+            assert.strictEqual(await get(server.address().port, '/search', proxied('203.0.113.13', { 'sec-gpc': '1' })), 200);
+            assert.strictEqual(await get(server.address().port, '/nope/secret?token=raw'), 404);
             await collector.flush();
             await collector.stop();
         } finally { server.close(); }
@@ -85,16 +100,35 @@ async function get(port, path) {
         assert.strictEqual(calls.ingest[0].url, 'https://network.test/api/v1/analytics/ingest');
         assert.strictEqual(calls.ingest[0].auth, 'Bearer svc-token-1');
         const events = calls.ingest[0].body.events;
-        assert.strictEqual(events.length, 1, 'one event in the batch');
-        const [e] = events;
+        assert.strictEqual(events.length, 9, 'all nine events in the batch');
+        const [e, apiSearch, pageSearch, otherVisitor, direct, unknown, dnt, gpc, unmatched] = events;
         assert.strictEqual(e.site, 'openvibe.domains', 'canonical host (the collector rejects short site names)');
-        assert.strictEqual(e.route, '/api/v1/domains/:name', 'route template, not the requested name');
+        assert.strictEqual(e.route, '/api/v1/domains/:name', 'full route template, not the requested name');
         assert.strictEqual(e.method, 'GET');
         assert.strictEqual(e.status, 200);
         assert.match(e.visitor, /^[0-9a-f]{64}$/, 'visitor is a salted hash');
         assert.strictEqual(e.account, null, 'no account named by the collector alone');
-        assert.ok(!JSON.stringify(calls.ingest[0].body).includes('127.0.0.1'), 'no raw address in the batch');
-        console.log('analytics-collect: env-gated Domains collector sends one hashed, unaccounted event with its scoped token; unset or half-configured stays off');
+        assert.strictEqual(apiSearch.route, '/api/v1/search', 'mount prefix kept on the API search template');
+        assert.strictEqual(pageSearch.route, '/search', 'page search keeps its own template');
+        assert.strictEqual(apiSearch.visitor, pageSearch.visitor, 'same trusted client and user agent: same daily hash');
+        assert.notStrictEqual(otherVisitor.visitor, pageSearch.visitor, 'different trusted clients with the same user agent stay distinct');
+        assert.match(otherVisitor.visitor, /^[0-9a-f]{64}$/);
+        assert.strictEqual(direct.visitor, null, 'untrusted direct request: no visitor id invented from loopback');
+        assert.strictEqual(direct.session, null, 'untrusted direct request: no session id');
+        assert.strictEqual(unknown.client_class, 'unknown', 'unknown user agent stays unknown');
+        assert.strictEqual(unknown.account, null);
+        assert.strictEqual(dnt.anonymous, true, 'DNT:1 is anonymous');
+        assert.strictEqual(dnt.visitor, null);
+        assert.strictEqual(dnt.session, null);
+        assert.strictEqual(gpc.anonymous, true, 'Sec-GPC:1 is anonymous');
+        assert.strictEqual(gpc.visitor, null);
+        assert.strictEqual(gpc.session, null);
+        assert.strictEqual(unmatched.route, null, 'unmatched route has no raw path');
+        assert.strictEqual(unmatched.status, 404);
+        const raw = JSON.stringify(calls.ingest[0].body);
+        assert.ok(!raw.includes('127.0.0.1') && !raw.includes('203.0.113'), 'no raw address in the batch');
+        assert.ok(!raw.includes('q=secret') && !raw.includes('q=private') && !raw.includes('token=raw') && !raw.includes('/nope/secret'), 'no raw path or query in the batch');
+        console.log('analytics-collect: env-gated Domains collector trusts only proxied client addresses, keeps templates, honors DNT/GPC, and never emits raw paths; unset or half-configured stays off');
     } finally {
         if (saved.url === undefined) delete process.env.ANALYTICS_INGEST_URL; else process.env.ANALYTICS_INGEST_URL = saved.url;
         if (saved.key === undefined) delete process.env.ANALYTICS_VISITOR_KEY; else process.env.ANALYTICS_VISITOR_KEY = saved.key;
