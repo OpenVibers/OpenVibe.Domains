@@ -20,12 +20,13 @@
  *   gandi        a personal access token, sent as a Bearer token
  *                GET  https://api.gandi.net/v5/domain/domains
  *   dynadot      an API key and an API secret; the secret signs the request (base64 HMAC-SHA256 over
- *                "<apiKey>\n<pathAndQuery>\n\"\"\n<body>", keyed by the secret)
- *                GET  https://api.dynadot.com/restful/v2/domains/list
+ *                "<apiKey>\n<pathAndQuery>\n<request id, empty>\n<body>", keyed by the secret)
+ *                GET  https://api.dynadot.com/restful/v2/domains?page=&page_size=
  *   spaceship    an API key and an API secret, sent as X-Api-Key/X-Api-Secret headers
  *                GET  https://spaceship.dev/api/v1/domains
  *
- * The list of domains is the test of a row: one cheap authenticated read, never a write, never money. The reads live
+ * The list of domains is the test of a row: one cheap authenticated read, never a write, never money. Saved keys, or
+ * keys that sign in to the account, do not make a row ready: only a list that answered does. The reads live
  * in server/registrar-clients.js; a person's own connected account still speaks its own panel client.
  */
 
