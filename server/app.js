@@ -28,6 +28,7 @@ const releaseLib = require('openvibe-shared/release');
 const metricsLib = require('openvibe-shared/metrics');
 
 const configLib = require('./config');
+const analytics = require('openvibe-sdk/analytics');
 const { createHost } = require('./data/host');
 const { createTools } = require('./data/tools');
 const { createApi } = require('./http/api');
@@ -142,6 +143,16 @@ async function createApp(opts = {}) {
         crossOriginResourcePolicy: { policy: 'same-site' },
         referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
+
+    // Request counting into Network's ingest (openvibe-sdk analytics.forService): off unless ANALYTICS_INGEST_URL is set,
+    // off in a drill, and off with one warning when a credential or the 32-byte ANALYTICS_VISITOR_KEY is missing.
+    // `mounts` are the prefixes the routers below are mounted at: a route is counted as /api/v1/search, not /search.
+    ctx.analytics = analytics.forService({
+        service: 'OpenVibe.Domains', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, drill: config.drill,
+        mounts: ['/api/v1', '/auth'], env: opts.env || process.env, log, fetch: fetchImpl,
+    });
+    if (ctx.analytics) app.use(ctx.analytics);
 
     app.use(cookieParser());
 

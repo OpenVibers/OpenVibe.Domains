@@ -24,6 +24,7 @@ function createLifecycle({ server, ctx, exit, signals } = {}) {
         close: [
             () => { if (ctx && ctx.subscriptions) ctx.subscriptions.stop(); },
             () => { if (ctx && ctx.store) return ctx.store.close(); return undefined; },
+            () => ctx?.analytics?.stop(),
         ],
     });
 }
