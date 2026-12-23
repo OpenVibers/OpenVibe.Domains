@@ -163,7 +163,8 @@ function createSettings({ db, env = process.env, log = console, fetchImpl = glob
             let words = String((err && err.message) || 'the request failed');
             for (const secret of secretsOf(registrar)) words = words.split(secret).join('[redacted]');
             words = words.split(/\s+/).join(' ').slice(0, 160);
-            const why = err && err.code === 'registrar.unreachable' ? '' : await keysVerdict(registrar, creds);
+            // Only a refused list asks the account read: an unreachable, busy (429, 5xx) or unreadable list was not refused.
+            const why = err && err.code === 'registrar.refused' ? await keysVerdict(registrar, creds) : '';
             return { ok: false, detail: `failed — ${registrar.name} said: ${words}${why}` };
         }
     }

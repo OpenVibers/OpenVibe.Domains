@@ -99,5 +99,25 @@ const ACCOUNT_OK = reply(200, { code: 200, message: 'Success', data: { account_i
         assert.deepStrictEqual(fine.calls, ['/restful/v2/domains']);
     });
 
+    await check('a busy, failing or unreadable list was not refused: no account read, no "the keys work"', async () => {
+        const notRefused = [
+            [reply(503, 'Service Unavailable'), /^failed — Dynadot said: Dynadot answered 503\.$/],
+            [reply(502, { message: 'Bad gateway' }), /^failed — Dynadot said: Dynadot answered 502: Bad gateway$/],
+            [reply(429, { code: 429, message: 'Too many requests' }), /^failed — Dynadot said: Dynadot answered 429: Too many requests$/],
+            [reply(200, { code: 500, message: 'Internal error' }), /^failed — Dynadot said: Dynadot refused: Internal error$/],
+            [reply(200, '<html>maintenance</html>'), /^failed — Dynadot said: Dynadot answered in a shape we cannot read\.$/],
+        ];
+        for (const [list, line] of notRefused) {
+            const { out, calls } = await run({ list, account: ACCOUNT_OK });
+            assert.strictEqual(out.ok, false, out.detail);
+            assert.match(out.detail, line);
+            assert.deepStrictEqual(calls, ['/restful/v2/domains'], `no account read after: ${out.detail}`);
+        }
+        // A list Dynadot refused by the answer's own code (HTTP 200, code 401) still asks the account read.
+        const refused = await run({ list: reply(200, { code: 401, message: 'Unauthorized' }), account: ACCOUNT_OK });
+        assert.match(refused.out.detail, /^failed — Dynadot said: Dynadot refused: Unauthorized The keys work/);
+        assert.deepStrictEqual(refused.calls, ['/restful/v2/domains', '/restful/v2/accounts/info']);
+    });
+
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

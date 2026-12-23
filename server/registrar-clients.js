@@ -17,8 +17,9 @@
  * The answers are read the way each registrar answers (JSON for most, XML for Namecheap). A registrar that answers in a
  * shape we do not know gives an error that says so, never a wrong list.
  *
- * Only the list makes a row ready. When the list is refused, ACCOUNT_CHECKS (where a registrar has one) makes one more
- * read-only call with the same keys, so the owner learns which half is wrong: the keys, or the list request itself.
+ * Only the list makes a row ready. When the list is refused (registrar.refused: not unreachable, busy or unreadable),
+ * ACCOUNT_CHECKS (where a registrar has one) makes one more read-only call with the same keys, so the owner learns which
+ * half is wrong: the keys, or the list request itself.
  * 12-09: Dynadot's account read answered 200 while its list answered 400 with the same pair; a working account read
  * never stands in for a working list.
  */
@@ -191,12 +192,15 @@ async function listDynadot(creds, { fetchImpl }) {
         const res = await get(fetchImpl, `https://api.dynadot.com${path}`, { headers: dynadotHeaders(creds, path) });
         const text = await res.text();
         // Dynadot's own words when it refuses (a signature, an IP not on the key's list), so the admin's test says why.
-        if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`);
+        // A busy (429) or failing (5xx) Dynadot, by HTTP or by the answer's code, did not refuse the request: its code
+        // says so, so the Setup test does not read it as a refused list and ask the account read which half is wrong.
+        if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`, res.status === 429 || res.status >= 500 ? 'registrar.busy' : 'registrar.refused');
         let body;
-        try { body = JSON.parse(text); } catch { throw new RegistrarError('Dynadot answered in a shape we cannot read.'); }
-        if (body && body.code != null && Number(body.code) >= 400) throw new RegistrarError(`Dynadot refused: ${dynadotWhy(text) || body.code}`);
+        try { body = JSON.parse(text); } catch { throw new RegistrarError('Dynadot answered in a shape we cannot read.', 'registrar.unreadable'); }
+        const code = body && body.code != null ? Number(body.code) : NaN;
+        if (code >= 400) throw new RegistrarError(`Dynadot refused: ${dynadotWhy(text) || body.code}`, code === 429 || code >= 500 ? 'registrar.busy' : 'registrar.refused');
         const got = dynadotNames(body);
-        if (got === null) throw new RegistrarError('Dynadot answered in a shape we cannot read.');
+        if (got === null) throw new RegistrarError('Dynadot answered in a shape we cannot read.', 'registrar.unreadable');
         names.push(...got);
         if (got.length < 100) break;
     }
