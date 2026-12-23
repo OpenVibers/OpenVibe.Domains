@@ -22,9 +22,9 @@ function createLifecycle({ server, ctx, exit, signals } = {}) {
         signals,
         deadlineMs: 10_000,
         close: [
-            () => { if (ctx && ctx.analytics) return ctx.analytics.stop(); return undefined; },
             () => { if (ctx && ctx.subscriptions) ctx.subscriptions.stop(); },
             () => { if (ctx && ctx.store) return ctx.store.close(); return undefined; },
+            () => ctx?.analytics?.stop(),
         ],
     });
 }

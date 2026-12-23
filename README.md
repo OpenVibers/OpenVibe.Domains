@@ -109,6 +109,7 @@ Copy [.env.example](.env.example) to the environment file (`/etc/openvibe/domain
 | `OV_TOOLS_INTERNAL_URL` | the Tools manifest's `internalOrigin` | OpenVibe.Tools' internal API |
 | `DOMAINS_RATE_LIMIT_PER_MIN` | `120` | the shared `/api/v1` and `/search` per-IP budget |
 | `DOMAINS_UPSTREAM_TIMEOUT_MS` | `8000` | the two data clients' timeout |
+| `ANALYTICS_INGEST_URL` | unset (off) | Network's analytics ingest; set with a 32-byte `ANALYTICS_VISITOR_KEY` and `OV_OAUTH_CLIENT_SECRET` to count requests (never in a drill) |
 
 ## Run it
 
