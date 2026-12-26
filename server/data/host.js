@@ -14,6 +14,11 @@ const CACHE_MS = {
     tld: 10 * 60_000,
     check: 2 * 60_000,
 };
+const DAY_MS = 24 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
+const FIRST_RETRY_MS = 60_000;
+// An ending as the routes hand it over (parseTld's ASCII output): lower-case labels joined by dots.
+const ENDING_RE = /^[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*$/;
 
 function createHost(opts = {}) {
     const baseUrl = String(opts.baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
@@ -22,6 +27,12 @@ function createHost(opts = {}) {
     const log = opts.log || console;
     const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
     const cache = createCache({ now, max: opts.maxCacheEntries });
+    // A busy name-availability search must not evict the ending's day-long
+    // negative answer. Both caches remain bounded, independently.
+    const tldCache = createCache({ now, max: opts.maxCacheEntries });
+    // Coalesce simultaneous page/API misses; keep log windows independent of prices.
+    const tldLogs = createCache({ now, max: opts.maxCacheEntries });
+    const tldPending = new Map();
     const ttl = (name) => {
         const configured = opts.cacheMs && Number(opts.cacheMs[name]);
         return configured >= 0 ? configured : CACHE_MS[name];
@@ -66,9 +77,46 @@ function createHost(opts = {}) {
     /** GET /api/v1/catalog/domains/:tld — one ending with every registrar's prices. */
     async function tld(value) {
         if (value == null || value === '') return null;
-        const key = `tld:${String(value)}`;
-        const body = await read(key, ttl('tld'), `${baseUrl}/api/v1/catalog/domains/${encodeURIComponent(String(value))}`, 'TLD');
-        return body && body.tld ? body.tld : null;
+        // The page and API pass parseTld's canonical ending. Only case and a leading dot are
+        // folded here so both share one key; parsing again would strip a "www." that belongs
+        // to the ending (/tld/.www.com -> "www.com" -> "com") and ask Host for another one.
+        const ending = String(value).trim().toLowerCase().replace(/^\.+/, '');
+        if (!ending || ending.length > 253 || !ENDING_RE.test(ending)) return null;
+        const key = `tld:${ending}`;
+        const hit = tldCache.get(key);
+        if (hit?.kind === 'success') return hit.value;
+        if (hit?.kind === 'absent') return null;
+        if (hit?.kind === 'retry' && hit.nextAt > now()) return null;
+        if (tldPending.has(key)) return tldPending.get(key);
+        const pending = (async () => {
+            try {
+                const body = await fetchJson(fetchImpl, `${baseUrl}/api/v1/catalog/domains/${encodeURIComponent(ending)}`, { timeoutMs });
+                const detail = body && body.tld ? body.tld : null;
+                tldCache.set(key, { kind: 'success', value: detail }, ttl('tld'));
+                return detail;
+            } catch (err) {
+                if (err.kind === 'http' && err.status === 404) {
+                    // Not offered by Host is an answer, not an outage.
+                    tldCache.set(key, { kind: 'absent' }, DAY_MS);
+                    return null;
+                }
+                // Anything else may pass: a busy Host (429; it rate-limits the catalog per address,
+                // and every Domains call shares one), a 5xx, a dropped connection, a timeout or a cut-off
+                // body. None of it says the ending is missing, so it is retried at growing pauses, never
+                // remembered for a day.
+                const failures = Math.min((hit?.kind === 'retry' ? hit.failures : 0) + 1, 7);
+                const pause = Math.min(HOUR_MS, FIRST_RETRY_MS * 2 ** (failures - 1));
+                tldCache.set(key, { kind: 'retry', failures, nextAt: now() + pause }, DAY_MS);
+                if (tldLogs.get(key) === undefined) {
+                    tldLogs.set(key, true, HOUR_MS);
+                    fail(`TLD .${ending}`, err);
+                }
+                return null;
+            }
+        })();
+        tldPending.set(key, pending);
+        try { return await pending; }
+        finally { if (tldPending.get(key) === pending) tldPending.delete(key); }
     }
 
     /** GET /api/v1/catalog/domains/check?name= — the registry answer and the popular endings' prices. */

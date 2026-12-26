@@ -31,34 +31,52 @@ function createCache({ max = MAX, now = () => Date.now() } = {}) {
     };
 }
 
-/** GET a JSON document with an 8 s ceiling; throws on a non-2xx, a timeout or malformed JSON. */
+function fetchError(kind, message, status = null) {
+    const err = new Error(message);
+    err.kind = kind;
+    err.status = status;
+    return err;
+}
+
+/** GET a JSON document with an 8 s ceiling; classify HTTP, transport and invalid responses. */
 async function fetchJson(fetchImpl, url, { timeoutMs = 8000 } = {}) {
-    if (typeof fetchImpl !== 'function') throw new Error('fetch is not available');
+    if (typeof fetchImpl !== 'function') throw fetchError('invalid', 'fetch is not available');
     const controller = new AbortController();
     let timer;
     const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => {
             try { controller.abort(); } catch { /* already gone */ }
-            reject(new Error(`timed out after ${timeoutMs} ms`));
+            reject(fetchError('timeout', `timed out after ${timeoutMs} ms`));
         }, timeoutMs);
     });
-    try {
-        const res = await Promise.race([
-            Promise.resolve().then(() => fetchImpl(url, { signal: controller.signal, headers: { accept: 'application/json' } })),
-            timeout,
-        ]);
-        if (!res || !res.ok) throw new Error(`HTTP ${res && res.status ? res.status : 'no response'}`);
-        let body;
-        if (typeof res.text === 'function') {
-            const text = await res.text();
-            if (text === undefined && typeof res.json === 'function') body = await res.json();
-            else body = typeof text === 'string' ? (text ? JSON.parse(text) : null) : text;
-        } else if (typeof res.json === 'function') {
-            body = await res.json();
-        } else {
-            throw new Error('the response had no body');
+    const read = async () => {
+        let res;
+        try {
+            res = await fetchImpl(url, { signal: controller.signal, headers: { accept: 'application/json' } });
+        } catch (err) {
+            throw fetchError('network', String(err?.message || err));
         }
-        return body;
+        if (!res || !res.ok) {
+            const status = Number(res?.status) || null;
+            throw fetchError(status ? 'http' : 'network', `HTTP ${status || 'no response'}`, status);
+        }
+        try {
+            if (typeof res.text === 'function') {
+                const text = await res.text();
+                if (text === undefined && typeof res.json === 'function') return await res.json();
+                return typeof text === 'string' ? (text ? JSON.parse(text) : null) : text;
+            }
+            if (typeof res.json === 'function') return await res.json();
+            throw fetchError('invalid', 'the response had no body');
+        } catch (err) {
+            if (err.kind) throw err;
+            // A response body can fail to arrive as well as a request. Invalid
+            // JSON is distinct from a transport failure.
+            throw fetchError(err instanceof SyntaxError ? 'invalid' : 'network', String(err?.message || err));
+        }
+    };
+    try {
+        return await Promise.race([read(), timeout]);
     } finally {
         clearTimeout(timer);
     }
