@@ -7,7 +7,6 @@
  */
 const hostManifest = require('openvibe-contracts/manifests/services/host.json');
 const { createCache, fetchJson } = require('./cache');
-const { parseTld } = require('../names');
 
 const DEFAULT_BASE = String(hostManifest.internalOrigin || 'http://127.0.0.1:4910').replace(/\/+$/, '');
 const CACHE_MS = {
@@ -18,6 +17,8 @@ const CACHE_MS = {
 const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
 const FIRST_RETRY_MS = 60_000;
+// An ending as the routes hand it over (parseTld's ASCII output): lower-case labels joined by dots.
+const ENDING_RE = /^[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*$/;
 
 function createHost(opts = {}) {
     const baseUrl = String(opts.baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
@@ -76,8 +77,11 @@ function createHost(opts = {}) {
     /** GET /api/v1/catalog/domains/:tld — one ending with every registrar's prices. */
     async function tld(value) {
         if (value == null || value === '') return null;
-        const ending = parseTld(String(value));
-        if (!ending) return null;
+        // The page and API pass parseTld's canonical ending. Only case and a leading dot are
+        // folded here so both share one key; parsing again would strip a "www." that belongs
+        // to the ending (/tld/.www.com -> "www.com" -> "com") and ask Host for another one.
+        const ending = String(value).trim().toLowerCase().replace(/^\.+/, '');
+        if (!ending || ending.length > 253 || !ENDING_RE.test(ending)) return null;
         const key = `tld:${ending}`;
         const hit = tldCache.get(key);
         if (hit?.kind === 'success') return hit.value;

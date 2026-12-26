@@ -55,6 +55,26 @@ const quiet = { warn: () => {} };
         assert.deepStrictEqual(logs, []);
     });
 
+    await check('host.tld asks for the ending it is given; a www label is part of it', async () => {
+        const asked = [];
+        const host = createHost({
+            baseUrl: 'http://host.test', now: () => 1000,
+            fetchImpl: async (url) => {
+                const ending = decodeURIComponent(String(url).split('/').at(-1));
+                asked.push(ending);
+                return ending === 'com' ? jsonResponse({ tld: { tld: 'com' } }) : { ok: false, status: 404 };
+            },
+            log: quiet,
+        });
+        assert.strictEqual(await host.tld('www.com'), null, 'www.com is not com');
+        assert.strictEqual(await host.tld('.WWW.com'), null, 'case and a leading dot share the key');
+        assert.deepStrictEqual(asked, ['www.com']);
+        assert.deepStrictEqual(await host.tld('com'), { tld: 'com' });
+        assert.deepStrictEqual(asked, ['www.com', 'com']);
+        assert.strictEqual(await host.tld('not an ending'), null);
+        assert.strictEqual(asked.length, 2, 'an invalid ending is not sent to Host');
+    });
+
     await check('name-check traffic does not evict an ending’s negative answer', async () => {
         let calls = 0;
         const host = createHost({

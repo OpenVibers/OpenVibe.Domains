@@ -52,9 +52,17 @@ function stubs() {
     let lastList = null;
     let checkCalls = 0;
     let unknownCalls = 0;
+    const unknownAsked = [];
     const unknownHost = createHost({
         baseUrl: 'http://host.fixture.invalid', now: () => 1000,
-        fetchImpl: async () => { unknownCalls++; return { ok: false, status: 404 }; },
+        fetchImpl: async (url) => {
+            unknownCalls++;
+            const ending = decodeURIComponent(String(url).split('/').at(-1));
+            unknownAsked.push(ending);
+            // Host knows "com" but not "www.com": a lookup for the one must never answer the other.
+            if (ending === 'com') return { ok: true, status: 200, text: async () => JSON.stringify({ tld: { tld: 'com', display: '.com', kind: 'generic', currency: 'USD', prices: PRICES.filter((p) => p.tld === 'com') } }) };
+            return { ok: false, status: 404 };
+        },
         log: { warn() { assert.fail('a confirmed missing ending is not an outage'); } },
     });
     const host = {
@@ -91,6 +99,7 @@ function stubs() {
         lastList: () => lastList,
         checkCalls: () => checkCalls,
         unknownCalls: () => unknownCalls,
+        unknownAsked: () => unknownAsked.slice(),
     };
 }
 
@@ -215,6 +224,19 @@ function stubs() {
             assert.strictEqual(missing.status, 404);
             assert.match(missing.headers.get('content-type') || '', /application\/problem\+json/);
             assert.strictEqual(s.unknownCalls(), 1, 'the API and page share the same negative answer');
+        });
+
+        await check('unknown-ending-preserves-canonical-lookup: /tld/.www.com stays a 404, not .com', async () => {
+            const before = s.unknownCalls();
+            const page = await t.get('/tld/.www.com');
+            assert.strictEqual(page.status, 404, 'an ending Host does not know is the 404 page');
+            assert.ok(page.text.includes('Not found'));
+            assert.ok(!page.text.includes('.com domain prices'), 'never the unrelated .com detail');
+            const api = await t.get('/api/v1/tlds/.www.com');
+            assert.strictEqual(api.status, 404);
+            assert.strictEqual(api.json().code, 'domains.tld.not_found');
+            assert.deepStrictEqual(s.unknownAsked().slice(-1), ['www.com'], 'Host is asked for the ending as parsed once');
+            assert.strictEqual(s.unknownCalls(), before + 1, 'page and API share the one negative answer');
         });
 
         await check('API domains: name, history, its ending\'s prices; bad name 400', async () => {
