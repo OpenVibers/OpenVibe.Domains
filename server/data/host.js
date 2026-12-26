@@ -85,7 +85,7 @@ function createHost(opts = {}) {
         const key = `tld:${ending}`;
         const hit = tldCache.get(key);
         if (hit?.kind === 'success') return hit.value;
-        if (hit?.kind === 'absent' || hit?.kind === 'blocked') return null;
+        if (hit?.kind === 'absent') return null;
         if (hit?.kind === 'retry' && hit.nextAt > now()) return null;
         if (tldPending.has(key)) return tldPending.get(key);
         const pending = (async () => {
@@ -100,17 +100,13 @@ function createHost(opts = {}) {
                     tldCache.set(key, { kind: 'absent' }, DAY_MS);
                     return null;
                 }
-                const retryable = err.kind === 'network' || err.kind === 'timeout'
-                    || (err.kind === 'http' && err.status >= 500 && err.status < 600);
-                if (retryable) {
-                    const failures = Math.min((hit?.kind === 'retry' ? hit.failures : 0) + 1, 7);
-                    const pause = Math.min(HOUR_MS, FIRST_RETRY_MS * 2 ** (failures - 1));
-                    tldCache.set(key, { kind: 'retry', failures, nextAt: now() + pause }, DAY_MS);
-                } else {
-                    // An ordinary refusal or invalid response is not a transient
-                    // transport failure. Do not repeatedly ask it to recover.
-                    tldCache.set(key, { kind: 'blocked' }, DAY_MS);
-                }
+                // Anything else may pass: a busy Host (429; it rate-limits the catalog per address,
+                // and every Domains call shares one), a 5xx, a dropped connection, a timeout or a cut-off
+                // body. None of it says the ending is missing, so it is retried at growing pauses, never
+                // remembered for a day.
+                const failures = Math.min((hit?.kind === 'retry' ? hit.failures : 0) + 1, 7);
+                const pause = Math.min(HOUR_MS, FIRST_RETRY_MS * 2 ** (failures - 1));
+                tldCache.set(key, { kind: 'retry', failures, nextAt: now() + pause }, DAY_MS);
                 if (tldLogs.get(key) === undefined) {
                     tldLogs.set(key, true, HOUR_MS);
                     fail(`TLD .${ending}`, err);
