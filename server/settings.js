@@ -13,12 +13,13 @@
  * `domains.config.manage`, acting for the owner (X-OV-Subject); a secret change needs X-OV-Fresh: 1.
  *
  * The test route makes one cheap authenticated read per registrar and answers ok or failed in one line, never
- * echoing a key: it lists the domains the account holds (server/registrar-clients.js). The DNSSEC test reads the
+ * echoing a key: it lists the domains the account holds (server/registrar-clients.js). Only that list makes a row ok;
+ * when it is refused, a registrar with an account read says whether the keys themselves work. The DNSSEC test reads the
  * domain's public DNSKEY and answers with the DS record to copy at the registrar (server/dnssec.js).
  */
 const { createConfigStore, adminRoutes } = require('openvibe-shared/config');
 const { REGISTRARS, requiredFor, registrarOfKey, SECRET_KEYS } = require('./registrars');
-const { LISTS } = require('./registrar-clients');
+const { LISTS, ACCOUNT_CHECKS } = require('./registrar-clients');
 const { dnskeysOf, dsRecord } = require('./dnssec');
 
 const SERVICE = 'domains';
@@ -162,8 +163,27 @@ function createSettings({ db, env = process.env, log = console, fetchImpl = glob
             let words = String((err && err.message) || 'the request failed');
             for (const secret of secretsOf(registrar)) words = words.split(secret).join('[redacted]');
             words = words.split(/\s+/).join(' ').slice(0, 160);
-            return { ok: false, detail: `failed — ${registrar.name} said: ${words}` };
+            // Only a refused list asks the account read: an unreachable, busy (429, 5xx) or unreadable list was not refused.
+            const why = err && err.code === 'registrar.refused' ? await keysVerdict(registrar, creds) : '';
+            return { ok: false, detail: `failed — ${registrar.name} said: ${words}${why}` };
         }
+    }
+
+    /**
+     * After a refused list, the registrar's account read (if it has one) with the same keys, in one sentence: the keys
+     * work and only the list was refused, or the keys were refused too. It never turns a failed list into ok, and an
+     * account read that cannot tell (no answer, an odd one) adds nothing (12-09: Dynadot's account read answered while
+     * its list did not, and the owner could not tell the keys from the request).
+     */
+    async function keysVerdict(registrar, creds) {
+        // Stand-in reads (tests) bring their own account read or none, so a stand-in list never reaches a real registrar.
+        const check = probes ? probes[`${registrar.id}.account`] : ACCOUNT_CHECKS[registrar.id];
+        if (!check) return '';
+        let verdict = null;
+        try { verdict = await check(creds, { fetchImpl }); } catch { verdict = null; }
+        if (verdict === 'works') return ` The keys work (${registrar.name}'s account read took them); only the domain list was refused, so this is not ready.`;
+        if (verdict === 'refused') return ` ${registrar.name} turned the keys down on its account read too: check them and the addresses they allow.`;
+        return '';
     }
 
     /** The test of the DNSSEC field: the DS records of the named domain, to copy at the registrar. */

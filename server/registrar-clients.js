@@ -11,16 +11,26 @@
  *   porkbun      POST /domain/listAll                 apikey + secretapikey in the body
  *   namecheap    GET  /xml.response?command=namecheap.domains.getList     ApiUser + ApiKey in the query
  *   gandi        GET  /v5/domain/domains              Bearer <personal access token>
- *   dynadot      GET  /restful/v2/domains/list        Bearer <api key> + an X-Signature the secret makes
+ *   dynadot      GET  /restful/v2/domains?page=&page_size=   Bearer <api key> + an X-Signature the secret makes
  *   spaceship    GET  /api/v1/domains                 X-Api-Key + X-Api-Secret headers
  *
- * The answers are read the way each registrar answers (JSON for most, XML for Namecheap and Dynadot). A registrar
- * that answers in a shape we do not know gives an error that says so, never a wrong list.
+ * The answers are read the way each registrar answers (JSON for most, XML for Namecheap). A registrar that answers in a
+ * shape we do not know gives an error that says so, never a wrong list.
+ *
+ * Only the list makes a row ready. When the list is refused (registrar.refused: not unreachable, busy or unreadable),
+ * ACCOUNT_CHECKS (where a registrar has one) makes one more read-only call with the same keys, so the owner learns which
+ * half is wrong: the keys, or the list request itself.
+ * 12-09: Dynadot's account read answered 200 while its list answered 400 with the same pair; a working account read
+ * never stands in for a working list.
  */
 const crypto = require('crypto');
 
 const TIMEOUT_MS = 10_000;
 const MAX_PAGES = 5;
+// The account read runs after a refused list, inside the same Setup test, so it gets less time than a list page.
+const ACCOUNT_TIMEOUT_MS = 5_000;
+// The answers that mean the keys were turned down; a missing route (404), a busy registrar (429) or a 5xx say nothing.
+const KEY_REFUSALS = new Set([400, 401, 403]);
 
 /** An error the owner can act on, with the words the registrar used. */
 class RegistrarError extends Error {
@@ -73,10 +83,10 @@ function errorFromXml(text) {
 }
 
 /** A fetch with a timeout that never throws a raw network error at the owner. */
-async function get(fetchImpl, url, options = {}) {
+async function get(fetchImpl, url, options = {}, timeoutMs = TIMEOUT_MS) {
     let res;
     try {
-        res = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
+        res = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
         const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
         throw new RegistrarError(timedOut ? 'The registrar did not answer in time.' : 'The registrar could not be reached.', 'registrar.unreachable');
@@ -161,6 +171,17 @@ function dynadotWhy(text) {
     return x ? x[1].trim().slice(0, 160) : '';
 }
 
+/**
+ * The headers of a signed Dynadot GET. The secret signs the request: base64 HMAC-SHA256 over
+ * "<apiKey>\n<pathAndQuery>\n<X-Request-ID>\n<body>", an absent request id or body being the empty string (Dynadot's
+ * API document; until 12-09 the empty request id was signed as the two characters "" and every call answered 400).
+ */
+function dynadotHeaders(creds, path) {
+    const signature = crypto.createHmac('sha256', String(creds.apiSecret || ''))
+        .update(`${creds.apiKey}\n${path}\n\n`, 'utf8').digest('base64');
+    return { authorization: `Bearer ${creds.apiKey}`, 'x-signature': signature, accept: 'application/json' };
+}
+
 /** Dynadot: the domains of the account, from the REST API the secret signs, 100 a page. */
 async function listDynadot(creds, { fetchImpl }) {
     const names = [];
@@ -168,22 +189,18 @@ async function listDynadot(creds, { fetchImpl }) {
         // 12-09 (Codex on the saved rows): /restful/v2/domains/list answers 400 "The list must be fully qualified";
         // the account's domains are GET /restful/v2/domains?page=&page_size= (signed over the path and its query).
         const path = `/restful/v2/domains?page=${page}&page_size=100`;
-        // The secret signs the request: base64 HMAC-SHA256 over "<apiKey>\n<pathAndQuery>\n<X-Request-ID>\n<body>", an
-        // absent request id or body being the empty string (Dynadot's API document; until 12-09 the empty request id
-        // was signed as the two characters "" and every call answered 400).
-        const signature = crypto.createHmac('sha256', String(creds.apiSecret || ''))
-            .update(`${creds.apiKey}\n${path}\n\n`, 'utf8').digest('base64');
-        const res = await get(fetchImpl, `https://api.dynadot.com${path}`, {
-            headers: { authorization: `Bearer ${creds.apiKey}`, 'x-signature': signature, accept: 'application/json' },
-        });
+        const res = await get(fetchImpl, `https://api.dynadot.com${path}`, { headers: dynadotHeaders(creds, path) });
         const text = await res.text();
         // Dynadot's own words when it refuses (a signature, an IP not on the key's list), so the admin's test says why.
-        if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`);
+        // A busy (429) or failing (5xx) Dynadot, by HTTP or by the answer's code, did not refuse the request: its code
+        // says so, so the Setup test does not read it as a refused list and ask the account read which half is wrong.
+        if (!res.ok) throw new RegistrarError(`Dynadot answered ${res.status}${dynadotWhy(text) ? `: ${dynadotWhy(text)}` : '.'}`, res.status === 429 || res.status >= 500 ? 'registrar.busy' : 'registrar.refused');
         let body;
-        try { body = JSON.parse(text); } catch { throw new RegistrarError('Dynadot answered in a shape we cannot read.'); }
-        if (body && body.code != null && Number(body.code) >= 400) throw new RegistrarError(`Dynadot refused: ${dynadotWhy(text) || body.code}`);
+        try { body = JSON.parse(text); } catch { throw new RegistrarError('Dynadot answered in a shape we cannot read.', 'registrar.unreadable'); }
+        const code = body && body.code != null ? Number(body.code) : NaN;
+        if (code >= 400) throw new RegistrarError(`Dynadot refused: ${dynadotWhy(text) || body.code}`, code === 429 || code >= 500 ? 'registrar.busy' : 'registrar.refused');
         const got = dynadotNames(body);
-        if (got === null) throw new RegistrarError('Dynadot answered in a shape we cannot read.');
+        if (got === null) throw new RegistrarError('Dynadot answered in a shape we cannot read.', 'registrar.unreadable');
         names.push(...got);
         if (got.length < 100) break;
     }
@@ -235,6 +252,31 @@ async function listSpaceship(creds, { fetchImpl }) {
     return names;
 }
 
+/**
+ * Dynadot's account read (GET /restful/v2/accounts/info), asked only after the list was refused. It answers 'works'
+ * when Dynadot took the keys (HTTP 2xx and a 2xx code in the answer), 'refused' when Dynadot turned them down (400, 401
+ * or 403, by HTTP or by the answer's code), and null when it cannot tell (no answer, a 404, a 429, a 5xx, a shape we
+ * cannot read). It never
+ * makes a row ready: only the list does.
+ */
+async function accountDynadot(creds, { fetchImpl }) {
+    const path = '/restful/v2/accounts/info';
+    const res = await get(fetchImpl, `https://api.dynadot.com${path}`, { headers: dynadotHeaders(creds, path) }, ACCOUNT_TIMEOUT_MS);
+    if (KEY_REFUSALS.has(res.status)) return 'refused';
+    if (!res.ok) return null;
+    let body;
+    try { body = JSON.parse(await res.text()); } catch { return null; }
+    const code = body && typeof body === 'object' && body.code != null && body.code !== '' ? Number(body.code) : NaN;
+    if (code >= 200 && code < 300) return 'works';
+    if (KEY_REFUSALS.has(code)) return 'refused';
+    return null;
+}
+
+/** The account read of each registrar that has one, by id: whether the keys sign in, asked when the list failed. */
+const ACCOUNT_CHECKS = {
+    dynadot: accountDynadot,
+};
+
 /** The list function of each registrar, by id. */
 const LISTS = {
     cloudflare: listCloudflare,
@@ -245,4 +287,4 @@ const LISTS = {
     spaceship: listSpaceship,
 };
 
-module.exports = { RegistrarError, LISTS, namesFromJson, namesFromXml, errorFromXml };
+module.exports = { RegistrarError, LISTS, ACCOUNT_CHECKS, namesFromJson, namesFromXml, errorFromXml };
