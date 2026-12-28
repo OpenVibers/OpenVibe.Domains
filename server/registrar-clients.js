@@ -287,4 +287,4 @@ const LISTS = {
     spaceship: listSpaceship,
 };
 
-module.exports = { RegistrarError, LISTS, ACCOUNT_CHECKS, namesFromJson, namesFromXml, errorFromXml };
+module.exports = { RegistrarError, LISTS, ACCOUNT_CHECKS, ACCOUNT_TIMEOUT_MS, namesFromJson, namesFromXml, errorFromXml };

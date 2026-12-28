@@ -7,12 +7,15 @@
  *   - a refused list whose keys the account read turns down too says to check the keys;
  *   - an account read that cannot tell (5xx, an unreadable answer, no answer) adds nothing, never "the keys work";
  *   - a list that could not be reached, or that answered, makes no account read at all;
- *   - the account read is signed like every Dynadot call, and no key is in the line.
+ *   - the account read is signed like every Dynadot call, and no key is in the line;
+ *   - a list refused so late that the account read would not fit in the test's 15 s makes no account read, so the failed
+ *     answer reaches Network before its proxy stops waiting (20 s) and the row's dot reads it.
  */
 const assert = require('assert');
 const crypto = require('crypto');
 const { boot, check, done } = require('./helpers');
-const { createSettings } = require('../server/settings');
+const { createSettings, TEST_BUDGET_MS } = require('../server/settings');
+const { ACCOUNT_TIMEOUT_MS } = require('../server/registrar-clients');
 
 const KEY = 'dd-key-sentinel';
 const SECRET = 'dd-secret-sentinel';
@@ -46,9 +49,9 @@ const ACCOUNT_OK = reply(200, { code: 200, message: 'Success', data: { account_i
 (async () => {
     const t = await boot();
     const env = { DYNADOT_API_KEY: KEY, DYNADOT_API_SECRET: SECRET };
-    const run = async (answers) => {
+    const run = async (answers, now) => {
         const fake = fakeDynadot(answers);
-        const settings = createSettings({ db: t.store.db, env, fetchImpl: fake.fetchImpl });
+        const settings = createSettings({ db: t.store.db, env, fetchImpl: fake.fetchImpl, ...(now ? { now } : {}) });
         await settings.ready;
         const out = await settings.test(NS, 'dynadot_api_key');
         for (const secret of [KEY, SECRET]) assert.ok(!out.detail.includes(secret), 'no key in the line');
@@ -117,6 +120,25 @@ const ACCOUNT_OK = reply(200, { code: 200, message: 'Success', data: { account_i
         const refused = await run({ list: reply(200, { code: 401, message: 'Unauthorized' }), account: ACCOUNT_OK });
         assert.match(refused.out.detail, /^failed — Dynadot said: Dynadot refused: Unauthorized The keys work/);
         assert.deepStrictEqual(refused.calls, ['/restful/v2/domains', '/restful/v2/accounts/info']);
+    });
+
+    await check('a list refused too late for the account read to fit in the test budget makes no account read', async () => {
+        // A clock the stand-in list moves on: the list answers 400 after `took` ms of the test.
+        const slowList = (took) => {
+            const clock = { at: 1_000_000 };
+            return { now: () => clock.at, list: () => { clock.at += took; return LIST_REFUSED; } };
+        };
+        const late = slowList(TEST_BUDGET_MS - ACCOUNT_TIMEOUT_MS + 1);
+        const tooLate = await run({ list: late.list, account: ACCOUNT_OK }, late.now);
+        assert.strictEqual(tooLate.out.ok, false);
+        assert.strictEqual(tooLate.out.detail, 'failed — Dynadot said: Dynadot answered 400: The list must be fully qualified', tooLate.out.detail);
+        assert.deepStrictEqual(tooLate.calls, ['/restful/v2/domains'], 'no account read once it cannot finish inside the budget');
+
+        const justInTime = slowList(TEST_BUDGET_MS - ACCOUNT_TIMEOUT_MS);
+        const inTime = await run({ list: justInTime.list, account: ACCOUNT_OK }, justInTime.now);
+        assert.strictEqual(inTime.out.ok, false);
+        assert.match(inTime.out.detail, /The keys work/);
+        assert.deepStrictEqual(inTime.calls, ['/restful/v2/domains', '/restful/v2/accounts/info']);
     });
 
     done();

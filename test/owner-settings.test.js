@@ -98,5 +98,39 @@ const PBS = 'porkbun-owner-secret-sentinel';
         assert.ok(!logs.join('\n').includes(CF) && !logs.join('\n').includes(PB) && !logs.join('\n').includes(PBS), 'no key in a captured log line');
     });
 
+    await check('a test still running at its time limit answers in time, as "could not tell", not as no answer', async () => {
+        // Network's Setup proxy stops waiting 5 s after the service's 15 s; with no answer it keeps the row's old dot.
+        // It reads exactly openvibe-shared's out-of-time line as unverified (OpenVibe.Network ai-config-proxy.js).
+        const NETWORK_UNFINISHED = /^The test did not finish in \d+ seconds?\.$/;
+        const fake = createSettings({
+            db: t.store.db, env: {}, testTimeoutMs: 80,
+            probes: {
+                cloudflare: () => new Promise(() => {}),
+                porkbun: async () => ['example.com'],
+            },
+        });
+        await fake.ready;
+        const app = express();
+        app.use(express.json());
+        fake.mount(app, { guard: (_req, _res, next) => next(), log: { info() {}, warn() {}, error() {}, log() {} } });
+        const server = await new Promise((resolve) => { const s = http.createServer(app); s.listen(0, '127.0.0.1', () => resolve(s)); });
+        const post = async (key) => {
+            const started = Date.now();
+            const r = await fetch(`http://127.0.0.1:${server.address().port}/internal/config/${NS}/test/${key}`, { method: 'POST', signal: AbortSignal.timeout(2_000) });
+            return { status: r.status, body: await r.json(), took: Date.now() - started };
+        };
+        try {
+            const slow = await post('cloudflare_api_token');
+            assert.strictEqual(slow.status, 200);
+            assert.strictEqual(slow.body.ok, false);
+            assert.strictEqual(slow.body.message, 'The test did not finish in 1 second.');
+            assert.match(slow.body.message, NETWORK_UNFINISHED, 'Network records it as unverified, not as a refusal');
+            assert.ok(slow.took < 1_000, `answered at the limit, not later (${slow.took} ms)`);
+
+            const quick = await post('porkbun_api_key');
+            assert.deepStrictEqual([quick.body.ok, quick.body.message], [true, 'ok — Porkbun answered: the account holds one domain.']);
+        } finally { server.close(); }
+    });
+
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

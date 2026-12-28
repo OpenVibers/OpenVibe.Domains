@@ -19,7 +19,7 @@
  */
 const { createConfigStore, adminRoutes } = require('openvibe-shared/config');
 const { REGISTRARS, requiredFor, registrarOfKey, SECRET_KEYS } = require('./registrars');
-const { LISTS, ACCOUNT_CHECKS } = require('./registrar-clients');
+const { LISTS, ACCOUNT_CHECKS, ACCOUNT_TIMEOUT_MS } = require('./registrar-clients');
 const { dnskeysOf, dsRecord } = require('./dnssec');
 
 const SERVICE = 'domains';
@@ -27,6 +27,12 @@ const NAMESPACE = 'domains.registrars';
 const DNSSEC_NAMESPACE = 'domains.dnssec';
 const BASE_PATH = '/internal/config';
 const GROUP = 'Domains';
+// What a Setup test may take: Network's Setup proxy gives a service's tester 15 s and stops waiting at 20 s, and an
+// answer it never got is no test row, so the row's dot keeps its old state (even "test passed"). A refused list skips
+// the account read once it would not fit, and a test still running at 15 s answers with openvibe-shared's own line for
+// a tester out of time, which Network records as "could not tell" (unverified), never as a refusal.
+const TEST_BUDGET_MS = 15_000;
+const unfinishedLine = (ms) => { const s = Math.max(1, Math.ceil(ms / 1000)); return `The test did not finish in ${s} second${s === 1 ? '' : 's'}.`; };
 
 /**
  * The schema of the registrar namespace, built from the registry (server/registrars.js), so a registrar is
@@ -88,7 +94,7 @@ const DNSSEC_SCHEMA = Object.freeze({
 const SECRETS = new Set(SECRET_KEYS);
 const ACTIVE = { settings: null };
 
-function createSettings({ db, env = process.env, log = console, fetchImpl = globalThis.fetch, probes = null } = {}) {
+function createSettings({ db, env = process.env, log = console, fetchImpl = globalThis.fetch, probes = null, now = Date.now, testTimeoutMs = TEST_BUDGET_MS } = {}) {
     let store = null;
     let dnssecStore = null;
     const ready = Promise.all([
@@ -154,6 +160,7 @@ function createSettings({ db, env = process.env, log = console, fetchImpl = glob
             return { ok: false, detail: `${registrar.name} is not set up yet: paste the ${what} first.` };
         }
         const probe = probes && probes[registrar.id] ? probes[registrar.id] : LISTS[registrar.id];
+        const started = now();
         try {
             const names = await probe(creds, { fetchImpl });
             const list = Array.isArray(names) ? names : [];
@@ -164,7 +171,10 @@ function createSettings({ db, env = process.env, log = console, fetchImpl = glob
             for (const secret of secretsOf(registrar)) words = words.split(secret).join('[redacted]');
             words = words.split(/\s+/).join(' ').slice(0, 160);
             // Only a refused list asks the account read: an unreachable, busy (429, 5xx) or unreadable list was not refused.
-            const why = err && err.code === 'registrar.refused' ? await keysVerdict(registrar, creds) : '';
+            // And only when the account read's whole time limit still fits in the test's budget: a slow refused list plus
+            // the account read must not push the failed answer past the time Network waits for it.
+            const inTime = now() - started + ACCOUNT_TIMEOUT_MS <= testTimeoutMs;
+            const why = err && err.code === 'registrar.refused' && inTime ? await keysVerdict(registrar, creds) : '';
             return { ok: false, detail: `failed — ${registrar.name} said: ${words}${why}` };
         }
     }
@@ -232,15 +242,23 @@ function createSettings({ db, env = process.env, log = console, fetchImpl = glob
             try { key = decodeURIComponent(key); } catch { /* keep it as it is */ }
             const schema = req.params.namespace === DNSSEC_NAMESPACE ? DNSSEC_SCHEMA : SCHEMA;
             if (!schema.properties[key]) return res.status(404).json({ error: 'no such setting' });
+            let timer = null;
             try {
-                const out = await test(req.params.namespace, key);
+                // This route stands in front of adminRoutes' own test route, so it keeps the same time limit itself.
+                const out = await Promise.race([
+                    test(req.params.namespace, key),
+                    new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, detail: unfinishedLine(testTimeoutMs) }), testTimeoutMs); }),
+                ]);
                 // The Setup tab reads `message` (openvibe-shared's own test hook answers { ok, message }); `detail`
                 // stays for anything that wants the same line under its other name.
                 const message = String(out.detail || '').replace(/\s+/g, ' ').slice(0, 300);
                 return res.status(200).json({ ok: Boolean(out.ok), message, detail: message });
             } catch (err) {
                 appLog.warn(`[config] ${req.params.namespace}: the test for ${key} failed: ${String((err && err.message) || err).slice(0, 160)}`);
-                return res.status(200).json({ ok: false, detail: 'failed — the test did not finish. The service log has the reason.' });
+                const message = 'failed — the test did not finish. The service log has the reason.';
+                return res.status(200).json({ ok: false, message, detail: message });
+            } finally {
+                clearTimeout(timer);
             }
         });
         app.use(routes.handle);
@@ -264,6 +282,6 @@ function registrarKeys() {
 }
 
 module.exports = {
-    SERVICE, NAMESPACE, DNSSEC_NAMESPACE, SCHEMA, DNSSEC_SCHEMA, SECRETS,
+    SERVICE, NAMESPACE, DNSSEC_NAMESPACE, TEST_BUDGET_MS, SCHEMA, DNSSEC_SCHEMA, SECRETS,
     createSettings, activate, registrarKeys,
 };
