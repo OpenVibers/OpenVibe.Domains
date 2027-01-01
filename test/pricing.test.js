@@ -106,6 +106,50 @@ const { check, done } = require('./helpers');
         assert.strictEqual(zero.y3, null, 'a 0 total is missing, like a 0 price');
     });
 
+    // pricing::zero-renewal-source. Host keeps a 0 renewal: OVHcloud $9.20/$12 and Porkbun $11.08/$0 come back as renew 0
+    // and three years $11.08 at Porkbun (11.08 + 2 * 0). That is no offer; once the 0 is gone (Porkbun $11.08/$11.08,
+    // OVHcloud $9.20/$13) Porkbun's $33.24 is.
+    await check('pricing::zero-renewal-source: a total made from a 0 price is missing until Host\'s is valid', () => {
+        const ZERO = {
+            tld: 'com', display: '.com', currency: 'USD', register: 9.2, renew: 0, transfer: 9.2, three_year: 11.08, five_year: 11.08, registrars: 2,
+            checked_at: '2026-10-20T00:00:00.000Z', prices_checked_at: '2026-10-16T00:00:00.000Z',
+            price_sources: { register: src('OVHcloud', 20), renew: src('Porkbun', 16), transfer: src('OVHcloud', 20), three_year: src('Porkbun', 16), five_year: src('Porkbun', 16) },
+        };
+        const [row] = priceRows([ZERO]);
+        assert.strictEqual(row.y1, 9.2);
+        assert.strictEqual(row.y3, null, 'no $11.08 for three years');
+        assert.strictEqual(row.y5, null, 'no $11.08 for five years');
+        const sorted = priceRows([ZERO, { tld: 'net', currency: 'USD', register: 11, renew: 11, three_year: 33, five_year: 55, registrars: 2 }]);
+        assert.deepStrictEqual(sorted.map((r) => r.tld), ['net', 'com'], 'the invalid total never ranks first');
+        // Host drops the 0 from its cheapest renewal but still ranks the 0-made total: below the floor, still missing.
+        const [floor] = priceRows([{ ...ZERO, renew: 12, price_sources: { ...ZERO.price_sources, renew: src('OVHcloud', 20) } }]);
+        assert.strictEqual(floor.y3, null, '$11.08 is below $9.20 + 2 × $12');
+        assert.strictEqual(floor.y5, null);
+        // Valid again: Porkbun $11.08/$11.08, OVHcloud $9.20/$13.
+        const [valid] = priceRows([{ ...ZERO, renew: 11.08, three_year: 33.24, five_year: 55.4 }]);
+        assert.strictEqual(valid.y3, 33.24);
+        assert.strictEqual(valid.y5, 55.4);
+
+        const views = require('../server/views');
+        const html = views.search({ name: { label: 'sushitruck', ascii: 'sushitruck', display: 'sushitruck' }, check: null, rows: priceRows([ZERO]), available: 'available' });
+        assert.ok(!html.includes('$11.08'), 'no $11.08 offer in the table');
+        assert.ok(!html.includes('$0.00'), 'a 0 renewal is a dash, not $0.00');
+        assert.ok(!html.includes('at Porkbun'), 'no registrar named beside a missing price');
+        assert.ok(html.includes('$9.20 <small class="dm-at">at OVHcloud</small>'), 'the first year still names its registrar');
+
+        // The registrar page: Porkbun's own row with a 0 renewal has no totals (Host's five years 11.08 + 4 × 0 too),
+        // OVHcloud's $33.20 is the cheapest to keep.
+        const prices = priceRows([
+            { registrar: 'Porkbun', currency: 'USD', register: 11.08, renew: 0, five_year: 11.08, checked_at: '2026-10-16T00:00:00.000Z' },
+            { registrar: 'OVHcloud', currency: 'USD', register: 9.2, renew: 12, five_year: 57.2, checked_at: '2026-10-20T00:00:00.000Z' },
+        ]);
+        assert.deepStrictEqual(prices.map((r) => [r.registrar, r.y3, r.y5]), [['OVHcloud', 33.2, 57.2], ['Porkbun', null, null]]);
+        const page = views.tld({ tld: { tld: 'com', display: '.com', kind: 'generic', currency: 'USD', prices, history: [] } });
+        assert.ok(!page.includes('$0.00'), 'no $0.00 renewal on the registrar page');
+        assert.ok(!page.includes('$11.08</span><span role="cell" data-l="5 years">') && !/data-l="5 years">\$11\.08/.test(page), 'no $11.08 five years');
+        assert.ok(/data-l="3 years" class="dm-y3">\$33\.20/.test(page), 'OVHcloud $33.20 for three years');
+    });
+
     await check('the price table names each price\'s registrar and the row\'s oldest date; the sum picture skips a mixed row', () => {
         const views = require('../server/views');
         const rows = priceRows([MIXED]);

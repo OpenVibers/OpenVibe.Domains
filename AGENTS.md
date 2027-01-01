@@ -21,7 +21,8 @@ PostgreSQL for the panel, server-rendered, CommonJS, **no build step**.
   `register + 4 × renew` for one registrar's own row; a row across registrars (`registrars` > 1) takes Host's
   `three_year`/`five_year` (one registrar's totals) or `null`, never its mixed first year plus renewals, names each
   price's registrar from `price_sources` and is dated by `as_of` (`prices_checked_at`, its oldest price); `trap` when `renew ≥ 2 × register` **and** `renew − register ≥ 5`; a total
-  needing a missing price is `null`, never `NaN`; only USD rows are compared/sorted, other currencies
+  needing a missing price is `null`, never `NaN`; a `0` price is missing and voids Host's totals on its row (and an
+  across-registrars total below `register + 2 × renew` is `null`); only USD rows are compared/sorted, other currencies
   follow with `currency_other: true`.
 - The panel (`/panel`): connections (Cloudflare API token with Edit zone DNS + Zone Read, or a Porkbun
   key pair), zones synced into `domains_zones`, records read live, proposals and their application.

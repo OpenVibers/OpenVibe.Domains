@@ -17,6 +17,7 @@
  * A row across registrars (no `registrar`, `registrars` > 1) holds each price's cheapest at any
  * registrar, so its first year and renewal can be two registrars' prices: adding them gives a
  * total nobody sells. Its y3/y5 are Host's totals at one registrar, or null when Host has none.
+ * A price of 0 is missing, and so is every Host total of a row holding one (the total was made from it).
  *
  * Only USD rows are compared; other currencies are kept after them and flagged
  * `currency_other: true`. Sorted by y3 ascending, rows without a y3 last, stable otherwise.
@@ -42,9 +43,19 @@ function priceRows(rows) {
         const fiveYearRaw = num(r.five_year);
         const register = registerRaw === 0 ? null : registerRaw;
         const renew = renewRaw === 0 ? null : renewRaw;
-        const threeYear = threeYearRaw === 0 ? null : threeYearRaw;
-        const fiveYear = fiveYearRaw === 0 ? null : fiveYearRaw;
         const across = typeof r.registrar !== 'string' && Number(r.registrars) > 1;
+        // A 0 first year or renewal is also in Host's totals: 11.08 + 2 * 0 is an $11.08 "three years" nobody sells,
+        // and in a row across registrars that total can win Host's ranking. So a row with a 0 price keeps none of
+        // Host's totals. A one-registrar total across registrars also cannot be below the cheapest first year plus
+        // the cheapest renewals; one that is came from an invalid price, and is missing until Host's is valid.
+        const zeroPrice = registerRaw === 0 || renewRaw === 0;
+        const hostTotal = (raw, renewals) => {
+            if (raw == null || raw === 0 || zeroPrice) return null;
+            if (across && register != null && renew != null && cents(raw) < cents(register + renewals * renew)) return null;
+            return raw;
+        };
+        const threeYear = hostTotal(threeYearRaw, 2);
+        const fiveYear = hostTotal(fiveYearRaw, 4);
         const own = !across && register != null && renew != null;
         const y1 = register == null ? null : cents(register);
         const y3 = across ? (threeYear == null ? null : cents(threeYear))

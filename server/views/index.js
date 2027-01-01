@@ -71,8 +71,11 @@ const latest = (rows) => rows.map((r) => r.as_of || r.checked_at).filter(Boolean
 // (one registrar's, not the cheapest first year beside another registrar's renewal) can be drawn that way.
 const addsUp = (r) => r.y1 != null && r.renew != null && r.y3 != null
     && Math.round((r.y1 + 2 * Number(r.renew) + 1e-9) * 100) / 100 === r.y3;
-// Which registrar a price of a row across registrars comes from (Host's price_sources).
-const at = (r, key) => {
+// A renewal as shown: a 0 is not a price (pricing.js treats it as missing), so it is a dash, never "$0.00".
+const renewal = (r) => (r.renew == null || r.renew === '' || Number(r.renew) === 0 || !Number.isFinite(Number(r.renew)) ? null : Number(r.renew));
+// Which registrar a price of a row across registrars comes from (Host's price_sources); none beside a missing price.
+const at = (r, key, value) => {
+    if (value == null) return '';
     const src = Number(r.registrars) > 1 && r.price_sources && r.price_sources[key];
     return src && src.registrar ? ` <small class="dm-at">at ${esc(src.registrar)}</small>` : '';
 };
@@ -243,8 +246,8 @@ function priceTable(rows, { by = 'ending', label = '', check = null } = {}) {
     };
     return `<div class="dm-table" role="table" aria-label="${esc(label || 'Prices')}"><div class="dm-tr dm-th" role="row"><span role="columnheader">${head}</span><span role="columnheader">First year</span><span role="columnheader">Renews at</span><span role="columnheader">3 years</span><span role="columnheader">5 years</span></div>`
         + rows.map((r) => `<div class="dm-tr${r === best ? ' is-best' : ''}${r.trap ? ' is-trap' : ''}" role="row"><span role="cell" class="dm-name">${cell(r)}${r === best ? '<em class="dm-best">Cheapest over 3 years</em>' : ''}${r.trap ? '<em class="dm-trap">Renewal trap</em>' : ''}${day(r.as_of) ? `<small class="dm-asof">Checked ${esc(day(r.as_of))}</small>` : ''}</span>`
-            + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}${at(r, 'register')}</span><span role="cell" data-l="Renews at">${money(r.renew == null ? null : Number(r.renew), r.currency)}${at(r, 'renew')}</span>`
-            + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}${at(r, 'three_year')}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}${at(r, 'five_year')}</span></div>`).join('')
+            + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}${at(r, 'register', r.y1)}</span><span role="cell" data-l="Renews at">${money(renewal(r), r.currency)}${at(r, 'renew', renewal(r))}</span>`
+            + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}${at(r, 'three_year', r.y3)}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}${at(r, 'five_year', r.y5)}</span></div>`).join('')
         + '</div>';
 }
 

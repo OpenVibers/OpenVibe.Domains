@@ -77,7 +77,9 @@ OpenVibe.Host's check rows carry `register`, `renew`, `three_year`, `five_year`,
   name the registrar of each price of a row across registrars (`price_sources`);
 - `trap` — `renew ≥ 2 × register` **and** `renew − register ≥ 5`: the cheap-first-year renewal trap.
 
-A total that needs a missing price is `null`, never `NaN`. Money is rounded to cents. Only USD rows are compared and
+A total that needs a missing price is `null`, never `NaN`. A price of `0` is missing, and a row holding one keeps none of
+Host's totals (they were made from it); a row across registrars whose total is below its cheapest first year plus
+cheapest renewals has none either, until Host's is valid. Money is rounded to cents. Only USD rows are compared and
 sorted (by `y3`, rows without a `y3` last); other currencies are kept after them and flagged `currency_other: true`.
 
 ## The data it reads
