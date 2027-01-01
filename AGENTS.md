@@ -18,8 +18,11 @@ PostgreSQL for the panel, server-rendered, CommonJS, **no build step**.
 - Pages `/`, `/search?q=`, `/tld/:tld`, `/.<ending>` (301 to `/tld/<ending>`), `/d/:domain`, 404 — all
   server-rendered, readable without JavaScript, in the OpenVibe Frame.
 - The price arithmetic: `y1 = register`, `y3 = register + 2 × renew`, `y5 = five_year` or
-  `register + 4 × renew`; `trap` when `renew ≥ 2 × register` **and** `renew − register ≥ 5`; a total
-  needing a missing price is `null`, never `NaN`; only USD rows are compared/sorted, other currencies
+  `register + 4 × renew` for one registrar's own row; a row across registrars (`registrars` > 1) takes Host's
+  `three_year`/`five_year` (one registrar's totals) or `null`, never its mixed first year plus renewals, names each
+  price's registrar from `price_sources` and is dated by `as_of` (`prices_checked_at`, its oldest price); `trap` when `renew ≥ 2 × register` **and** `renew − register ≥ 5`; a total
+  needing a missing price is `null`, never `NaN`; a `0` price is missing, and a `0` or absent first year or renewal voids Host's totals on its row (and an
+  across-registrars total below `register + 2 × renew` is `null`); only USD rows are compared/sorted, other currencies
   follow with `currency_other: true`.
 - The panel (`/panel`): connections (Cloudflare API token with Edit zone DNS + Zone Read, or a Porkbun
   key pair), zones synced into `domains_zones`, records read live, proposals and their application.
