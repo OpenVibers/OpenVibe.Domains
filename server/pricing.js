@@ -1,15 +1,22 @@
 'use strict';
 
 /**
- * Price rows from OpenVibe.Host's catalog (register, renew, transfer, five_year, registrars,
- * currency, checked_at, tld, display, kind) into what a visitor compares:
+ * Price rows from OpenVibe.Host's catalog (register, renew, transfer, three_year, five_year,
+ * registrars, price_sources, prices_checked_at, currency, checked_at, tld, display, kind) into
+ * what a visitor compares:
  *
  *   y1    first year                 = register
- *   y3    three years                = register + 2 * renew
+ *   y3    three years                = register + 2 * renew for one registrar's own row;
+ *                                      the catalog's three_year for a row across registrars
  *   y5    five years                 = the catalog's five_year when it has one,
- *                                      else register + 4 * renew
+ *                                      else register + 4 * renew for one registrar's own row
  *   trap  renew >= 2 * register and renew - register >= 5: the cheap first year whose
  *         renewal is the real price
+ *   as_of the row's oldest price check (prices_checked_at), else checked_at
+ *
+ * A row across registrars (no `registrar`, `registrars` > 1) holds each price's cheapest at any
+ * registrar, so its first year and renewal can be two registrars' prices: adding them gives a
+ * total nobody sells. Its y3/y5 are Host's totals at one registrar, or null when Host has none.
  *
  * Only USD rows are compared; other currencies are kept after them and flagged
  * `currency_other: true`. Sorted by y3 ascending, rows without a y3 last, stable otherwise.
@@ -31,16 +38,20 @@ function priceRows(rows) {
         // A price of 0 means the registrar does not sell that ending: treat it as missing.
         const registerRaw = num(r.register);
         const renewRaw = num(r.renew);
+        const threeYearRaw = num(r.three_year);
         const fiveYearRaw = num(r.five_year);
         const register = registerRaw === 0 ? null : registerRaw;
         const renew = renewRaw === 0 ? null : renewRaw;
+        const threeYear = threeYearRaw === 0 ? null : threeYearRaw;
         const fiveYear = fiveYearRaw === 0 ? null : fiveYearRaw;
+        const across = typeof r.registrar !== 'string' && Number(r.registrars) > 1;
+        const own = !across && register != null && renew != null;
         const y1 = register == null ? null : cents(register);
-        const y3 = register == null || renew == null ? null : cents(register + 2 * renew);
-        const y5 = fiveYear != null ? cents(fiveYear)
-            : (register == null || renew == null ? null : cents(register + 4 * renew));
+        const y3 = across ? (threeYear == null ? null : cents(threeYear))
+            : (own ? cents(register + 2 * renew) : null);
+        const y5 = fiveYear != null ? cents(fiveYear) : (own ? cents(register + 4 * renew) : null);
         const trap = register != null && renew != null && renew >= 2 * register && renew - register >= 5;
-        const out = { ...r, y1, y3, y5, trap, _index: index };
+        const out = { ...r, y1, y3, y5, trap, as_of: r.prices_checked_at || r.checked_at || null, _index: index };
         // Only the rows that are not compared carry the flag; a USD row is the normal case.
         if (r.currency !== 'USD') out.currency_other = true;
         return out;

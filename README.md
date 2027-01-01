@@ -65,12 +65,16 @@ minutes. A bad name is RFC 9457 `application/problem+json`; an ending the catalo
 
 ## What "priced" means
 
-OpenVibe.Host's check rows carry `register`, `renew`, `five_year`, `registrars`, `currency`, `checked_at`, `tld`,
-`display` and `kind`. Each row gains:
+OpenVibe.Host's check rows carry `register`, `renew`, `three_year`, `five_year`, `registrars`, `price_sources`,
+`prices_checked_at`, `currency`, `checked_at`, `tld`, `display` and `kind`. Each row gains:
 
 - `y1` — first year: `register`;
-- `y3` — three years: `register + 2 × renew`;
-- `y5` — five years: the catalog's `five_year` when it has one, else `register + 4 × renew`;
+- `y3` — three years: `register + 2 × renew` for one registrar's row; for a row across registrars, Host's
+  `three_year` (the cheapest three years at one registrar), else `null`. Its cheapest first year and cheapest renewal
+  can be two registrars' prices, so they are never added up;
+- `y5` — five years: the catalog's `five_year` when it has one, else `register + 4 × renew` for one registrar's row;
+- `as_of` — the row's oldest price check (`prices_checked_at`), else `checked_at`. Pages show it on each row, and
+  name the registrar of each price of a row across registrars (`price_sources`);
 - `trap` — `renew ≥ 2 × register` **and** `renew − register ≥ 5`: the cheap-first-year renewal trap.
 
 A total that needs a missing price is `null`, never `NaN`. Money is rounded to cents. Only USD rows are compared and

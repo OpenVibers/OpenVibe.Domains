@@ -65,7 +65,17 @@ const money = (n, cur = 'USD') => (n == null || !Number.isFinite(Number(n)) ? 'â
 const day = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''; };
 const dot = (tld) => `.${String(tld || '').replace(/^\./, '')}`;
 const tldHref = (tld) => `/tld/${encodeURIComponent(String(tld).replace(/^\./, ''))}`;
-const latest = (rows) => rows.map((r) => r.checked_at).filter(Boolean).sort().pop() || null;
+// Each row is dated by its oldest price (pricing.js as_of), so a fresh first year never hides a stale renewal.
+const latest = (rows) => rows.map((r) => r.as_of || r.checked_at).filter(Boolean).sort().pop() || null;
+// The pictures add the first year and two renewals on screen: only a row whose own numbers make its 3-year total
+// (one registrar's, not the cheapest first year beside another registrar's renewal) can be drawn that way.
+const addsUp = (r) => r.y1 != null && r.renew != null && r.y3 != null
+    && Math.round((r.y1 + 2 * Number(r.renew) + 1e-9) * 100) / 100 === r.y3;
+// Which registrar a price of a row across registrars comes from (Host's price_sources).
+const at = (r, key) => {
+    const src = Number(r.registrars) > 1 && r.price_sources && r.price_sources[key];
+    return src && src.registrar ? ` <small class="dm-at">at ${esc(src.registrar)}</small>` : '';
+};
 
 const NAV = [
     { label: 'Price a name', href: '/', icon: 'search' },
@@ -170,8 +180,8 @@ function home({ endings, lists, canonical, baseUrl } = {}) {
     const registrars = rows.reduce((m, r) => Math.max(m, Number(r.registrars) || 0), 0);
     const checked = latest(rows);
     const popular = ['com', 'dev', 'ai', 'io', 'app', 'net', 'org', 'co'].map((t) => rows.find((r) => r.tld === t)).filter(Boolean).slice(0, 5);
-    const trap = rows.filter((r) => r.trap).sort((a, b) => (Number(b.renew) / Number(b.register)) - (Number(a.renew) / Number(a.register)))[0];
-    const com = rows.find((r) => r.tld === 'com') || rows[0];
+    const trap = rows.filter((r) => r.trap && addsUp(r)).sort((a, b) => (Number(b.renew) / Number(b.register)) - (Number(a.renew) / Number(a.register)))[0];
+    const com = rows.find((r) => r.tld === 'com' && addsUp(r)) || rows.find(addsUp);
     const board = rows.length ? `<section class="dm-board-sec" aria-labelledby="dm-board-h"><div class="dm-head-row"><h2 id="dm-board-h">Cheapest to keep</h2><a class="dm-more" href="/tld">Every ending${kit.icon('chevron')}</a></div>`
         + `<p class="dm-fine">Sorted by what three years really cost, not the first-year price.${checked ? ` Prices checked ${esc(day(checked))}.` : ''}</p>`
         + `<ul class="dm-board">${rows.slice(0, 12).map(tile).join('')}</ul></section>` : '';
@@ -232,9 +242,9 @@ function priceTable(rows, { by = 'ending', label = '', check = null } = {}) {
         return href ? `<a href="${esc(href)}" rel="noopener${r.affiliate_url ? ' sponsored' : ''}">${esc(r.registrar)}</a>${r.affiliate_url ? '<small class="dm-aff">Affiliate link</small>' : ''}` : esc(r.registrar || '');
     };
     return `<div class="dm-table" role="table" aria-label="${esc(label || 'Prices')}"><div class="dm-tr dm-th" role="row"><span role="columnheader">${head}</span><span role="columnheader">First year</span><span role="columnheader">Renews at</span><span role="columnheader">3 years</span><span role="columnheader">5 years</span></div>`
-        + rows.map((r) => `<div class="dm-tr${r === best ? ' is-best' : ''}${r.trap ? ' is-trap' : ''}" role="row"><span role="cell" class="dm-name">${cell(r)}${r === best ? '<em class="dm-best">Cheapest over 3 years</em>' : ''}${r.trap ? '<em class="dm-trap">Renewal trap</em>' : ''}</span>`
-            + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}</span><span role="cell" data-l="Renews at">${money(r.renew == null ? null : Number(r.renew), r.currency)}</span>`
-            + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}</span></div>`).join('')
+        + rows.map((r) => `<div class="dm-tr${r === best ? ' is-best' : ''}${r.trap ? ' is-trap' : ''}" role="row"><span role="cell" class="dm-name">${cell(r)}${r === best ? '<em class="dm-best">Cheapest over 3 years</em>' : ''}${r.trap ? '<em class="dm-trap">Renewal trap</em>' : ''}${day(r.as_of) ? `<small class="dm-asof">Checked ${esc(day(r.as_of))}</small>` : ''}</span>`
+            + `<span role="cell" data-l="First year">${money(r.y1, r.currency)}${at(r, 'register')}</span><span role="cell" data-l="Renews at">${money(r.renew == null ? null : Number(r.renew), r.currency)}${at(r, 'renew')}</span>`
+            + `<span role="cell" data-l="3 years" class="dm-y3">${money(r.y3, r.currency)}${at(r, 'three_year')}</span><span role="cell" data-l="5 years">${money(r.y5, r.currency)}${at(r, 'five_year')}</span></div>`).join('')
         + '</div>';
 }
 

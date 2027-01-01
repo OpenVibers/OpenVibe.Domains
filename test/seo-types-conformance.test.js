@@ -14,8 +14,8 @@ const jsonLdTypes = (html) => [...html.matchAll(/<script type="application\/ld\+
     .map((m) => JSON.parse(m[1])['@type']);
 
 const LIST = [
-    { tld: 'com', display: '.com', kind: 'generic', currency: 'USD', register: 9.2, renew: 11.08, transfer: 9.2, five_year: 55.4, registrars: 2, checked_at: '2026-10-22T15:16:02.303Z' },
-    { tld: 'dev', display: '.dev', kind: 'generic', currency: 'USD', register: 8.75, renew: 12.87, transfer: 12.87, five_year: 60.23, registrars: 2, checked_at: '2026-10-22T15:16:02.303Z' },
+    { tld: 'com', display: '.com', kind: 'generic', currency: 'USD', register: 9.2, renew: 11.08, transfer: 9.2, three_year: 31.36, five_year: 55.4, registrars: 2, checked_at: '2026-10-22T15:16:02.303Z' },
+    { tld: 'dev', display: '.dev', kind: 'generic', currency: 'USD', register: 8.75, renew: 12.87, transfer: 12.87, three_year: 34.49, five_year: 60.23, registrars: 2, checked_at: '2026-10-22T15:16:02.303Z' },
 ];
 const PRICES = [
     { registrar: 'Porkbun', registrar_slug: 'porkbun', tld: 'dev', display: '.dev', kind: 'generic', currency: 'USD', register: 8.75, renew: 12.87, transfer: 12.87, five_year: 60.23, checked_at: '2026-10-22T15:16:02.303Z' },
