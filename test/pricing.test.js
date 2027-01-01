@@ -150,6 +150,47 @@ const { check, done } = require('./helpers');
         assert.ok(/data-l="3 years" class="dm-y3">\$33\.20/.test(page), 'OVHcloud $33.20 for three years');
     });
 
+    // pricing::missing-renewal-source. OVHcloud $9.20 and Porkbun $11.08 first years, neither states a renewal: Host's
+    // row has renew null, and its three years is OVHcloud's 9.20 + 2 × 9.20 (the first year put in for the renewal),
+    // $27.60, an offer OVHcloud's own page never makes. A total needing a missing price is null; with an explicit $9.20
+    // renewal, $27.60 is OVHcloud's real three years.
+    await check('pricing::missing-renewal-source: a Host total made without a renewal is missing', () => {
+        const NO_RENEW = {
+            tld: 'com', display: '.com', currency: 'USD', register: 9.2, renew: null, transfer: 9.2, three_year: 27.6, five_year: 46, registrars: 2,
+            checked_at: '2026-10-20T00:00:00.000Z', prices_checked_at: '2026-10-16T00:00:00.000Z',
+            price_sources: { register: src('OVHcloud', 20), renew: null, transfer: src('OVHcloud', 20), three_year: src('OVHcloud', 20), five_year: src('OVHcloud', 20) },
+        };
+        const [row] = priceRows([NO_RENEW]);
+        assert.strictEqual(row.y1, 9.2);
+        assert.strictEqual(row.y3, null, 'no $27.60 for three years');
+        assert.strictEqual(row.y5, null, 'no $46.00 for five years');
+        const [absent] = priceRows([{ ...NO_RENEW, renew: undefined }]);
+        assert.strictEqual(absent.y3, null, 'an absent renewal key is missing too');
+        const [noFirst] = priceRows([{ ...NO_RENEW, register: null, renew: 9.2 }]);
+        assert.strictEqual(noFirst.y3, null, 'so is a total made without a first year');
+        const sorted = priceRows([NO_RENEW, { tld: 'net', currency: 'USD', register: 11, renew: 11, three_year: 33, five_year: 55, registrars: 2 }]);
+        assert.deepStrictEqual(sorted.map((r) => r.tld), ['net', 'com'], 'the made-up total never ranks first');
+
+        const views = require('../server/views');
+        const html = views.search({ name: { label: 'sushitruck', ascii: 'sushitruck', display: 'sushitruck' }, check: null, rows: priceRows([NO_RENEW]), available: 'available' });
+        assert.ok(!html.includes('$27.60'), 'no $27.60 offer in the table');
+        assert.ok(!html.includes('$46.00'), 'no $46.00 offer in the table');
+        assert.ok(html.includes('$9.20 <small class="dm-at">at OVHcloud</small>'), 'the first year still names its registrar');
+        assert.ok(!/data-l="3 years" class="dm-y3">[^<]*<small/.test(html), 'no registrar named beside the missing three years');
+
+        // The registrar page: OVHcloud's own row without a renewal has no five years (Host's 9.20 + 4 × 9.20 = $46).
+        const [own] = priceRows([{ registrar: 'OVHcloud', currency: 'USD', register: 9.2, renew: null, three_year: 27.6, five_year: 46, checked_at: '2026-10-20T00:00:00.000Z' }]);
+        assert.strictEqual(own.y3, null);
+        assert.strictEqual(own.y5, null, 'no five-year estimate from the first year alone');
+
+        // Valid: OVHcloud states a $9.20 renewal, so $27.60 is its three years.
+        const [valid] = priceRows([{ ...NO_RENEW, renew: 9.2, price_sources: { ...NO_RENEW.price_sources, renew: src('OVHcloud', 20) } }]);
+        assert.strictEqual(valid.y3, 27.6);
+        assert.strictEqual(valid.y5, 46);
+        const [validOwn] = priceRows([{ registrar: 'OVHcloud', currency: 'USD', register: 9.2, renew: 9.2, five_year: 46 }]);
+        assert.deepStrictEqual([validOwn.y3, validOwn.y5], [27.6, 46]);
+    });
+
     await check('the price table names each price\'s registrar and the row\'s oldest date; the sum picture skips a mixed row', () => {
         const views = require('../server/views');
         const rows = priceRows([MIXED]);

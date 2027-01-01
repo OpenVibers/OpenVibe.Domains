@@ -72,13 +72,14 @@ OpenVibe.Host's check rows carry `register`, `renew`, `three_year`, `five_year`,
 - `y3` — three years: `register + 2 × renew` for one registrar's row; for a row across registrars, Host's
   `three_year` (the cheapest three years at one registrar), else `null`. Its cheapest first year and cheapest renewal
   can be two registrars' prices, so they are never added up;
-- `y5` — five years: the catalog's `five_year` when it has one, else `register + 4 × renew` for one registrar's row;
+- `y5` — five years: the catalog's `five_year` when it has one (and the row has both prices), else `register + 4 × renew` for one registrar's row;
 - `as_of` — the row's oldest price check (`prices_checked_at`), else `checked_at`. Pages show it on each row, and
   name the registrar of each price of a row across registrars (`price_sources`);
 - `trap` — `renew ≥ 2 × register` **and** `renew − register ≥ 5`: the cheap-first-year renewal trap.
 
-A total that needs a missing price is `null`, never `NaN`. A price of `0` is missing, and a row holding one keeps none of
-Host's totals (they were made from it); a row across registrars whose total is below its cheapest first year plus
+A total that needs a missing price is `null`, never `NaN`. A price of `0` is missing, and a row whose first year or
+renewal is `0` or absent keeps none of Host's totals (Host makes them from it, or puts the first year in for an absent
+renewal); a row across registrars whose total is below its cheapest first year plus
 cheapest renewals has none either, until Host's is valid. Money is rounded to cents. Only USD rows are compared and
 sorted (by `y3`, rows without a `y3` last); other currencies are kept after them and flagged `currency_other: true`.
 
