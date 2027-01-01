@@ -200,7 +200,9 @@ function createPorkbun({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
             const out = [];
             for (let page = 0, start = 0; page < MAX_DOMAIN_PAGES; page++) {
                 const data = await call(token, '/domain/listAll', { start });
-                const list = Array.isArray(data.domains) ? data.domains : [];
+                // A SUCCESS without a domains array is no answer, not an account with no domains.
+                if (!Array.isArray(data.domains)) throw new ProviderError(502, 'Porkbun answered without a list of domains.', 'provider.malformed');
+                const list = data.domains;
                 out.push(...list);
                 if (list.length < PAGE_SIZE) break;
                 start += list.length;

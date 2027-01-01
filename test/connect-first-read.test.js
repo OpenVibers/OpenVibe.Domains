@@ -3,7 +3,8 @@
  * A connection is ready only once its first zone read works. Keys that pass Porkbun's /ping or Cloudflare's
  * /user/tokens/verify but whose domain list is refused (a request-validation answer, a missing Zone: Read, an upstream
  * that is down) are refused in words, and nothing is saved: no Network secret, no connection, no zones. When the list
- * works, the connection is saved as active with its zones.
+ * works, the connection is saved as active with its zones. A 200 that carries no list at all is not an empty account: it
+ * is refused like an upstream failure, while a real empty list ([] with total_count 0) still connects.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers');
@@ -67,6 +68,25 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
         await nothingSaved();
     });
 
+    await check('connect-first-read::malformed-list: a Cloudflare 200 without a zone list is no list, and nothing is saved', async () => {
+        pbList = null;
+        cfList = () => json(200, { success: true, result: null, result_info: { total_count: 1 } });
+        const r = await t.get('/panel/connect', { cookie, form: cloudflare });
+        assert.strictEqual(r.status, 503, r.text);
+        assert.match(r.text, /Cloudflare accepted these keys but did not list your domains: Cloudflare answered without a list of zones\./);
+        assert.match(r.text, /Nothing was saved\./);
+        await nothingSaved();
+    });
+
+    await check('a Porkbun SUCCESS without a domains array is no list either, and nothing is saved', async () => {
+        cfList = null;
+        pbList = () => json(200, { status: 'SUCCESS', count: 1 });
+        const r = await t.get('/panel/connect', { cookie, form: porkbun });
+        assert.strictEqual(r.status, 503, r.text);
+        assert.match(r.text, /Porkbun accepted these keys but did not list your domains: Porkbun answered without a list of domains\./);
+        await nothingSaved();
+    });
+
     await check('once the list works, the connection is saved as active with its zones', async () => {
         pbList = null;
         cfList = null;
@@ -78,6 +98,31 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
         assert.deepStrictEqual(rows.map((x) => [x.provider, x.status, x.name]), [['cloudflare', 'active', 'example.org'], ['porkbun', 'active', 'example.com']]);
         assert.strictEqual(network.state.secrets.size, 2);
         assert.deepStrictEqual([...pb.leaks, ...cf.leaks], []);
+    });
+
+    await check('a sync whose list comes back without an array keeps the zones it had', async () => {
+        const conn = await db.maybe("SELECT id FROM domains_connections WHERE provider = 'cloudflare'");
+        cfList = () => json(200, { success: true, result: null, result_info: { total_count: 1 } });
+        const r = await t.get(`/panel/c/${conn.id}/sync`, { cookie, form: {} });
+        assert.notStrictEqual(r.headers.get('location'), '/panel?done=synced', r.text);
+        const rows = await db.many('SELECT z.name, c.status FROM domains_zones z JOIN domains_connections c ON c.id = z.connection_id WHERE c.id = $1', [conn.id]);
+        assert.deepStrictEqual(rows.map((x) => [x.name, x.status]), [['example.org', 'active']]);
+        cfList = null;
+    });
+
+    await check('an account that really has no zones (result [] and total_count 0) still connects', async () => {
+        cfList = () => json(200, { success: true, errors: [], result: [], result_info: { page: 1, per_page: 50, total_pages: 0, count: 0, total_count: 0 } });
+        const r = await t.get('/panel/connect', { cookie, form: { ...cloudflare, label: 'Empty' } });
+        assert.strictEqual(r.status, 303, r.text);
+        const row = await db.maybe("SELECT c.status, (SELECT count(*)::int FROM domains_zones z WHERE z.connection_id = c.id) AS zones FROM domains_connections c WHERE c.label = 'Empty'");
+        assert.deepStrictEqual([row.status, row.zones], ['active', 0]);
+        assert.strictEqual(network.state.secrets.size, 3);
+        cfList = null;
+    });
+
+    await check('a Cloudflare records page without a result array is refused, not shown as an empty zone', async () => {
+        const client = createCloudflare({ fetchImpl: async () => json(200, { success: true, result: null }) });
+        await assert.rejects(client.records(CF_TOKEN, 'z1'), (err) => err.code === 'provider.malformed' && err.status === 502);
     });
 
     await t.close();

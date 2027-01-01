@@ -81,12 +81,14 @@ function createCloudflare({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } =
         throw new ProviderError(res.status >= 500 ? 502 : 422, words, 'provider.refused');
     }
 
-    async function pages(token, path, maxPages, perPage) {
+    /** Every page must carry its list: a 200 without a result array is not an empty account, it is no answer. */
+    async function pages(token, path, maxPages, perPage, what) {
         const out = [];
         for (let page = 1; page <= maxPages; page++) {
             const sep = path.includes('?') ? '&' : '?';
             const data = await call(token, 'GET', `${path}${sep}page=${page}&per_page=${perPage}`);
-            const list = Array.isArray(data.result) ? data.result : [];
+            if (!Array.isArray(data.result)) throw new ProviderError(502, `Cloudflare answered without a list of ${what}.`, 'provider.malformed');
+            const list = data.result;
             out.push(...list);
             const info = data.result_info || {};
             if (!list.length || !info.total_pages || page >= info.total_pages) break;
@@ -113,14 +115,14 @@ function createCloudflare({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } =
             }
         },
         async zones(token) {
-            return (await pages(token, '/zones', MAX_ZONE_PAGES, 50)).map((z) => ({
+            return (await pages(token, '/zones', MAX_ZONE_PAGES, 50, 'zones')).map((z) => ({
                 id: String(z.id), name: String(z.name || '').toLowerCase(), status: z.status ? String(z.status) : null,
                 name_servers: Array.isArray(z.name_servers) ? z.name_servers.map(String).slice(0, 8) : [],
                 plan: z.plan && z.plan.name ? String(z.plan.name) : null,
             }));
         },
         async records(token, zoneId) {
-            return (await pages(token, `/zones/${encodeURIComponent(zoneId)}/dns_records`, MAX_RECORD_PAGES, 100)).map(normalize);
+            return (await pages(token, `/zones/${encodeURIComponent(zoneId)}/dns_records`, MAX_RECORD_PAGES, 100, 'records')).map(normalize);
         },
         async record(token, zoneId, id) {
             try {
