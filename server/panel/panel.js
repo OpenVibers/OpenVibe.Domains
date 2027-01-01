@@ -206,6 +206,24 @@ function toActionItem(row) {
     };
 }
 
+const providerNameOf = (provider) => (provider === 'porkbun' ? 'Porkbun' : 'Cloudflare');
+
+/**
+ * A provider's whole zone list (every page) as the panel keeps it: each zone with its id and name, no id twice. Checked
+ * before a secret is stored or a row is written, so a list the panel cannot keep is refused rather than half saved
+ * (domains_zones' key is connection_id + zone_id) or quietly shortened.
+ */
+function checkedZones(providerName, zones) {
+    const seen = new Set();
+    for (const z of zones) {
+        if (!z || !z.name) throw new PanelError(502, 'provider.malformed', `${providerName} listed a domain without its name.`);
+        if (!z.id) throw new PanelError(502, 'provider.malformed', `${providerName} listed a domain without its id.`);
+        if (seen.has(z.id)) throw new PanelError(502, 'provider.malformed', `${providerName} listed the same domain twice (${String(z.name).slice(0, 253)}).`);
+        seen.add(z.id);
+    }
+    return zones;
+}
+
 function createPanel({ store, vault, providers, log = console }) {
     const db = store.db;
     const providerOf = (name) => providers[name] || fail(422, 'connection.provider', `${name} is not connected here yet.`);
@@ -246,7 +264,7 @@ function createPanel({ store, vault, providers, log = console }) {
 
     async function sync(subject, id) {
         const conn = await connection(subject, id);
-        const zones = await withToken(conn, (p, token) => p.zones(token));
+        const zones = await withToken(conn, async (p, token) => checkedZones(providerNameOf(conn.provider), await p.zones(token)));
         await store.tx(async () => {
             await db.exec('DELETE FROM domains_zones WHERE connection_id = $1', [conn.id]);
             await saveZones(conn.id, zones);
@@ -265,7 +283,7 @@ function createPanel({ store, vault, providers, log = console }) {
     /** The first zone read with the pasted keys: /ping or /user/tokens/verify alone does not make a connection ready. */
     async function firstZones(p, providerName, secret) {
         try {
-            return await p.zones(secret);
+            return checkedZones(providerName, await p.zones(secret));
         } catch (err) {
             if (!err.status) throw err;
             log.warn(`[OpenVibe.Domains] first zone read of a new ${providerName} connection refused: ${err.code || err.status}`);
@@ -277,7 +295,7 @@ function createPanel({ store, vault, providers, log = console }) {
 
     async function connect(person, { provider, label, token }) {
         if (!PROVIDERS.includes(provider)) fail(422, 'connection.provider', 'Cloudflare and Porkbun are the providers you can connect today.');
-        const providerName = provider === 'porkbun' ? 'Porkbun' : 'Cloudflare';
+        const providerName = providerNameOf(provider);
         const name = String(label || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || providerName;
         const secret = String(token || '').trim();
         if (provider === 'porkbun') {

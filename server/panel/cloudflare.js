@@ -116,7 +116,7 @@ function createCloudflare({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } =
         },
         async zones(token) {
             return (await pages(token, '/zones', MAX_ZONE_PAGES, 50, 'zones')).map((z) => ({
-                id: String(z.id), name: String(z.name || '').toLowerCase(), status: z.status ? String(z.status) : null,
+                id: z.id == null ? '' : String(z.id), name: String(z.name || '').toLowerCase(), status: z.status ? String(z.status) : null,
                 name_servers: Array.isArray(z.name_servers) ? z.name_servers.map(String).slice(0, 8) : [],
                 plan: z.plan && z.plan.name ? String(z.plan.name) : null,
             }));

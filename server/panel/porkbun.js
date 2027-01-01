@@ -207,10 +207,11 @@ function createPorkbun({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
                 if (list.length < PAGE_SIZE) break;
                 start += list.length;
             }
+            // A row without a domain is kept as a nameless zone so the panel refuses the list rather than losing the row.
             return out.map((d) => ({
-                id: lowerName(d.domain), name: lowerName(d.domain), status: d.status ? String(d.status) : null,
+                id: lowerName(d && d.domain), name: lowerName(d && d.domain), status: d && d.status ? String(d.status) : null,
                 name_servers: [], plan: null,
-            })).filter((z) => z.id);
+            }));
         },
         async records(token, domain) {
             const data = await call(token, `/dns/retrieve/${encodeURIComponent(domain)}`);
