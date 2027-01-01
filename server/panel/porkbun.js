@@ -200,15 +200,18 @@ function createPorkbun({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
             const out = [];
             for (let page = 0, start = 0; page < MAX_DOMAIN_PAGES; page++) {
                 const data = await call(token, '/domain/listAll', { start });
-                const list = Array.isArray(data.domains) ? data.domains : [];
+                // A SUCCESS without a domains array is no answer, not an account with no domains.
+                if (!Array.isArray(data.domains)) throw new ProviderError(502, 'Porkbun answered without a list of domains.', 'provider.malformed');
+                const list = data.domains;
                 out.push(...list);
                 if (list.length < PAGE_SIZE) break;
                 start += list.length;
             }
+            // A row without a domain is kept as a nameless zone so the panel refuses the list rather than losing the row.
             return out.map((d) => ({
-                id: lowerName(d.domain), name: lowerName(d.domain), status: d.status ? String(d.status) : null,
+                id: lowerName(d && d.domain), name: lowerName(d && d.domain), status: d && d.status ? String(d.status) : null,
                 name_servers: [], plan: null,
-            })).filter((z) => z.id);
+            }));
         },
         async records(token, domain) {
             const data = await call(token, `/dns/retrieve/${encodeURIComponent(domain)}`);

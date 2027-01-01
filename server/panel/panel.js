@@ -4,8 +4,9 @@
  * The control panel (plan 2026-10-28 §5.1, DOM-2): a person's connections, the zones they hold, and every DNS change
  * as a proposal (domains.proposal@1) that nothing applies until its person approves it.
  *
- *   connect / remove / sync      a provider account: verified, its token stored in the person's Network project
- *                                (vault.js), its zones cached in domains_zones; a refused token marks it broken
+ *   connect / remove / sync      a provider account: verified and its zones read with the pasted keys before anything
+ *                                is saved, its token stored in the person's Network project (vault.js), its zones
+ *                                cached in domains_zones; a refused token marks it broken
  *   records                      a zone's records, read live from the provider (the provider stays the truth)
  *   propose                      a checked diff (create, update, delete) with why, the risk in words, 7 days to decide;
  *                                a registrar change is an NS list update or a DS create/delete (same proposal, same
@@ -205,6 +206,24 @@ function toActionItem(row) {
     };
 }
 
+const providerNameOf = (provider) => (provider === 'porkbun' ? 'Porkbun' : 'Cloudflare');
+
+/**
+ * A provider's whole zone list (every page) as the panel keeps it: each zone with its id and name, no id twice. Checked
+ * before a secret is stored or a row is written, so a list the panel cannot keep is refused rather than half saved
+ * (domains_zones' key is connection_id + zone_id) or quietly shortened.
+ */
+function checkedZones(providerName, zones) {
+    const seen = new Set();
+    for (const z of zones) {
+        if (!z || !z.name) throw new PanelError(502, 'provider.malformed', `${providerName} listed a domain without its name.`);
+        if (!z.id) throw new PanelError(502, 'provider.malformed', `${providerName} listed a domain without its id.`);
+        if (seen.has(z.id)) throw new PanelError(502, 'provider.malformed', `${providerName} listed the same domain twice (${String(z.name).slice(0, 253)}).`);
+        seen.add(z.id);
+    }
+    return zones;
+}
+
 function createPanel({ store, vault, providers, log = console }) {
     const db = store.db;
     const providerOf = (name) => providers[name] || fail(422, 'connection.provider', `${name} is not connected here yet.`);
@@ -245,21 +264,38 @@ function createPanel({ store, vault, providers, log = console }) {
 
     async function sync(subject, id) {
         const conn = await connection(subject, id);
-        const zones = await withToken(conn, (p, token) => p.zones(token));
+        const zones = await withToken(conn, async (p, token) => checkedZones(providerNameOf(conn.provider), await p.zones(token)));
         await store.tx(async () => {
             await db.exec('DELETE FROM domains_zones WHERE connection_id = $1', [conn.id]);
-            for (const z of zones) {
-                await db.exec(`INSERT INTO domains_zones (connection_id, zone_id, name, status, name_servers, plan, synced_at)
-                    VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz)`, [conn.id, z.id, z.name, z.status, JSON.stringify(z.name_servers), z.plan, store.iso()]);
-            }
+            await saveZones(conn.id, zones);
             await db.exec("UPDATE domains_connections SET status = 'active', last_error = NULL, checked_at = $2::timestamptz WHERE id = $1", [conn.id, store.iso()]);
         });
         return zones;
     }
 
+    async function saveZones(connectionId, zones) {
+        for (const z of zones) {
+            await db.exec(`INSERT INTO domains_zones (connection_id, zone_id, name, status, name_servers, plan, synced_at)
+                VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz)`, [connectionId, z.id, z.name, z.status, JSON.stringify(z.name_servers), z.plan, store.iso()]);
+        }
+    }
+
+    /** The first zone read with the pasted keys: /ping or /user/tokens/verify alone does not make a connection ready. */
+    async function firstZones(p, providerName, secret) {
+        try {
+            return checkedZones(providerName, await p.zones(secret));
+        } catch (err) {
+            if (!err.status) throw err;
+            log.warn(`[OpenVibe.Domains] first zone read of a new ${providerName} connection refused: ${err.code || err.status}`);
+            const hint = providerName === 'Porkbun' ? 'Check API access is on for this Porkbun account.' : 'Check the token can read your zones (Zone: Read).';
+            const words = `${providerName} accepted these keys but did not list your domains: ${String(err.message).slice(0, 300)} ${hint} Nothing was saved.`;
+            throw new PanelError(err.status >= 500 ? 502 : 422, 'connection.zones', words);
+        }
+    }
+
     async function connect(person, { provider, label, token }) {
         if (!PROVIDERS.includes(provider)) fail(422, 'connection.provider', 'Cloudflare and Porkbun are the providers you can connect today.');
-        const providerName = provider === 'porkbun' ? 'Porkbun' : 'Cloudflare';
+        const providerName = providerNameOf(provider);
         const name = String(label || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || providerName;
         const secret = String(token || '').trim();
         if (provider === 'porkbun') {
@@ -270,16 +306,19 @@ function createPanel({ store, vault, providers, log = console }) {
         const p = providerOf(provider);
         const verified = await p.verify(secret);
         if (!verified.ok) fail(422, 'connection.token', verified.reason || `${providerName} did not accept these keys.`);
+        const zones = await firstZones(p, providerName, secret);
         const count = await db.maybe("SELECT count(*)::int AS n FROM domains_connections WHERE subject = $1 AND status <> 'removed'", [person.subject]);
         if (count && count.n >= 20) fail(409, 'connection.limit', 'You can keep 20 connections. Remove one first.');
         const id = store.newId('dcn');
         const secretName = `${provider}-${id.slice(4).toLowerCase()}`;
         const projectId = await vault.projectFor(person.token);
         await vault.store(person.token, projectId, secretName, secret, p.ORIGIN);
-        await db.exec(`INSERT INTO domains_connections (id, subject, provider, label, project_id, environment, secret_name, status, created_at, checked_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8::timestamptz, $8::timestamptz)`, [id, person.subject, provider, name, projectId, vault.ENVIRONMENT, secretName, store.iso()]);
-        await audit(person.subject, 'connection.added', { connectionId: id, detail: { provider, label: name } });
-        try { await sync(person.subject, id); } catch (err) { log.warn(`[OpenVibe.Domains] first sync of ${id} failed: ${err.code || ''}`); }
+        await store.tx(async () => {
+            await db.exec(`INSERT INTO domains_connections (id, subject, provider, label, project_id, environment, secret_name, status, created_at, checked_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8::timestamptz, $8::timestamptz)`, [id, person.subject, provider, name, projectId, vault.ENVIRONMENT, secretName, store.iso()]);
+            await saveZones(id, zones);
+        });
+        await audit(person.subject, 'connection.added', { connectionId: id, detail: { provider, label: name, zones: zones.length } });
         return await connection(person.subject, id);
     }
 
