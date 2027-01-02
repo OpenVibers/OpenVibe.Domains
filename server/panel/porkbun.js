@@ -207,11 +207,12 @@ function createPorkbun({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {}
                 if (list.length < PAGE_SIZE) break;
                 start += list.length;
             }
-            // A row without a domain is kept as a nameless zone so the panel refuses the list rather than losing the row.
-            return out.map((d) => ({
-                id: lowerName(d && d.domain), name: lowerName(d && d.domain), status: d && d.status ? String(d.status) : null,
-                name_servers: [], plan: null,
-            }));
+            // One bad entry is no list at all: refuse it whole rather than keep a nameless zone or lose the row quietly.
+            return out.map((d) => {
+                const name = lowerName(d && d.domain);
+                if (!name) throw new ProviderError(502, 'Porkbun listed a domain without its name.', 'provider.malformed');
+                return { id: name, name, status: d && d.status ? String(d.status) : null, name_servers: [], plan: null };
+            });
         },
         async records(token, domain) {
             const data = await call(token, `/dns/retrieve/${encodeURIComponent(domain)}`);
