@@ -115,11 +115,18 @@ function createCloudflare({ fetchImpl = globalThis.fetch, timeoutMs = 10_000 } =
             }
         },
         async zones(token) {
-            return (await pages(token, '/zones', MAX_ZONE_PAGES, 50, 'zones')).map((z) => ({
-                id: z.id == null ? '' : String(z.id), name: String(z.name || '').toLowerCase(), status: z.status ? String(z.status) : null,
-                name_servers: Array.isArray(z.name_servers) ? z.name_servers.map(String).slice(0, 8) : [],
-                plan: z.plan && z.plan.name ? String(z.plan.name) : null,
-            }));
+            return (await pages(token, '/zones', MAX_ZONE_PAGES, 50, 'zones')).map((z) => {
+                // One bad entry is no list at all: refuse it whole rather than crash on it or keep a nameless zone.
+                const name = z && z.name ? String(z.name).toLowerCase() : '';
+                if (!name) throw new ProviderError(502, 'Cloudflare listed a domain without its name.', 'provider.malformed');
+                const id = z.id == null ? '' : String(z.id);
+                if (!id) throw new ProviderError(502, 'Cloudflare listed a domain without its id.', 'provider.malformed');
+                return {
+                    id, name, status: z.status ? String(z.status) : null,
+                    name_servers: Array.isArray(z.name_servers) ? z.name_servers.map(String).slice(0, 8) : [],
+                    plan: z.plan && z.plan.name ? String(z.plan.name) : null,
+                };
+            });
         },
         async records(token, zoneId) {
             return (await pages(token, `/zones/${encodeURIComponent(zoneId)}/dns_records`, MAX_RECORD_PAGES, 100, 'records')).map(normalize);
